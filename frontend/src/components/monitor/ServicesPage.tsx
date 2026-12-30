@@ -30,6 +30,7 @@ const STATE: Record<ServiceInfo['state'], { label: string; tone: Tone }> = {
 
 type Pending =
   | { kind: 'stop'; service: ServiceInfo }
+  | { kind: 'restart'; service: ServiceInfo }
   | { kind: 'disable'; service: ServiceInfo };
 
 /**
@@ -205,7 +206,7 @@ export function ServicesPage() {
                     )}
                     {service.state === 'running' ? (
                       <>
-                        <IconButton icon={RefreshCw} label={`Restart ${service.displayName}`} className="h-7 w-7" disabled={working || service.protected || !service.canStop} onClick={() => void run(service, 'restart')} />
+                        <IconButton icon={RefreshCw} label={`Restart ${service.displayName}`} className="h-7 w-7" disabled={working || service.protected || !service.canStop} onClick={() => setPending({ kind: 'restart', service })} />
                         <IconButton icon={Square} label={`Stop ${service.displayName}`} className="h-7 w-7 hover:text-bad" disabled={working || service.protected || !service.canStop} onClick={() => setPending({ kind: 'stop', service })} />
                       </>
                     ) : (
@@ -222,20 +223,35 @@ export function ServicesPage() {
 
       <ConfirmDialog
         open={pending !== null}
-        tone="danger"
-        title={pending?.kind === 'stop' ? `Stop ${pending.service.displayName}?` : `Disable ${pending?.service.displayName}?`}
+        tone={pending?.kind === 'restart' ? 'default' : 'danger'}
+        title={
+          pending?.kind === 'stop'
+            ? `Stop ${pending.service.displayName}?`
+            : pending?.kind === 'restart'
+              ? `Restart ${pending.service.displayName}?`
+              : `Disable ${pending?.service.displayName}?`
+        }
         body={
           pending?.kind === 'stop'
             ? 'Apps that rely on this service may stop working until it starts again.'
-            : 'It will no longer start, even when an app needs it. The current setting is saved so you can revert it.'
+            : pending?.kind === 'restart'
+              ? 'Apps that rely on this service will briefly lose it while it restarts.'
+              : 'It will no longer start, even when an app needs it. The current setting is saved so you can revert it.'
         }
-        confirmLabel={pending?.kind === 'stop' ? 'Stop service' : 'Disable'}
+        confirmLabel={
+          pending?.kind === 'stop'
+            ? 'Stop service'
+            : pending?.kind === 'restart'
+              ? 'Restart service'
+              : 'Disable'
+        }
         onCancel={() => setPending(null)}
         onConfirm={() => {
           if (!pending) return;
           const { kind, service } = pending;
           setPending(null);
           if (kind === 'stop') void run(service, 'stop');
+          else if (kind === 'restart') void run(service, 'restart');
           else void setStart(service, 'disabled');
         }}
       />

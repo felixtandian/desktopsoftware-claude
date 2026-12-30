@@ -43,13 +43,21 @@ impl Quarantine {
 
     /// Moves `source` into quarantine. Returns the entry describing it.
     pub fn stash(&self, source: &Path, now_ms: i64) -> Result<QuarantineEntry, QuarantineError> {
+        let meta = std::fs::symlink_metadata(source)?;
+        if !meta.file_type().is_file() || crate::paths::has_any_reparse_point(source) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "only regular files without symbolic links or junctions can be quarantined",
+            )
+            .into());
+        }
         let files = self.root.join("files");
         let manifests = self.root.join("manifests");
         std::fs::create_dir_all(&files)?;
         std::fs::create_dir_all(&manifests)?;
 
         let digest = sha256_file(source)?;
-        let size = std::fs::metadata(source)?.len();
+        let size = meta.len();
         // One clean has one time, and files with the same content are common.
         let id = (0u32..)
             .map(|index| format!("{now_ms}-{}-{index}", &digest[..12]))
@@ -169,11 +177,21 @@ impl Quarantine {
         Ok(purged)
     }
 
+    fn is_safe_id(id: &str) -> bool {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
     fn manifest_path(&self, id: &str) -> PathBuf {
         self.root.join("manifests").join(format!("{id}.json"))
     }
 
     fn read_manifest(&self, id: &str) -> Result<Manifest, QuarantineError> {
+        if !Self::is_safe_id(id) {
+            return Err(QuarantineError::Unknown(id.to_owned()));
+        }
         let bytes = std::fs::read(self.manifest_path(id))
             .map_err(|_| QuarantineError::Unknown(id.to_owned()))?;
         Ok(serde_json::from_slice(&bytes)?)
@@ -364,6 +382,14 @@ mod tests {
         let quarantine = Quarantine::new(dir.join("q"));
         assert!(matches!(
             quarantine.restore("nope"),
+            Err(QuarantineError::Unknown(_))
+        ));
+        assert!(matches!(
+            quarantine.restore("../escape"),
+            Err(QuarantineError::Unknown(_))
+        ));
+        assert!(matches!(
+            quarantine.delete_entry(r"..\..\other"),
             Err(QuarantineError::Unknown(_))
         ));
         let _ = std::fs::remove_dir_all(dir);

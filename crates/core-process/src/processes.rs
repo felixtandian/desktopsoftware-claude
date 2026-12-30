@@ -24,6 +24,12 @@ const CRITICAL: &[&str] = &[
     "dwm.exe",
     "memory compression",
     "secure system",
+    "sihost.exe",
+    "explorer.exe",
+    "msmpeng.exe",
+    "nissrv.exe",
+    "securityhealthservice.exe",
+    "utility-widgets.exe",
 ];
 
 pub fn is_critical(name: &str, pid: u32) -> bool {
@@ -144,7 +150,7 @@ impl Default for ProcessMonitor {
     }
 }
 
-/// Sets a process's priority class.
+/// Sets a process's priority class. Refuses critical Windows processes.
 #[cfg(windows)]
 pub fn set_priority(pid: u32, priority: Priority) -> Result<(), String> {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -153,6 +159,22 @@ pub fn set_priority(pid: u32, priority: Priority) -> Result<(), String> {
         IDLE_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, OpenProcess, PROCESS_SET_INFORMATION,
         SetPriorityClass,
     };
+    if pid <= 4 {
+        return Err(
+            "System is a core Windows process; changing its priority can destabilize Windows."
+                .to_owned(),
+        );
+    }
+    let mut system = System::new().unwrap_or_else(|_| unreachable!("System::new never fails"));
+    system.refresh_processes(ProcessesToUpdate::Some(&[Pid::from_u32(pid)]), true);
+    if let Some(process) = system.process(Pid::from_u32(pid)) {
+        let name = process.name().to_string_lossy().to_string();
+        if is_critical(&name, pid) {
+            return Err(format!(
+                "{name} is a core Windows process; changing its priority can destabilize Windows."
+            ));
+        }
+    }
     let class = match priority {
         Priority::Idle => IDLE_PRIORITY_CLASS,
         Priority::BelowNormal => BELOW_NORMAL_PRIORITY_CLASS,
@@ -188,6 +210,10 @@ mod tests {
     fn critical_processes_are_protected() {
         assert!(is_critical("csrss.exe", 600));
         assert!(is_critical("LSASS.EXE", 700));
+        assert!(is_critical("MsMpEng.exe", 800));
+        assert!(is_critical("explorer.exe", 900));
+        assert!(is_critical("utility-widgets.exe", 950));
+        assert!(set_priority(4, Priority::Idle).is_err());
         assert!(is_critical("anything", 4));
         assert!(!is_critical("chrome.exe", 1234));
     }

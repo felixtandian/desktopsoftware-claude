@@ -199,8 +199,34 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
+#[cfg(windows)]
+fn resolve_tool(program: &str) -> std::path::PathBuf {
+    let lower = program.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "pnputil.exe" | "expand.exe" | "net.exe" | "ipconfig.exe" | "netsh.exe"
+    ) {
+        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+        return std::path::PathBuf::from(root)
+            .join("System32")
+            .join(program);
+    }
+    if (lower == "winget" || lower == "winget.exe")
+        && let Some(local) = std::env::var_os("LOCALAPPDATA")
+    {
+        let candidate = std::path::PathBuf::from(local).join(r"Microsoft\WindowsApps\winget.exe");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    std::path::PathBuf::from(program)
+}
+
 /// Runs a console tool without flashing a console window.
 pub fn run_hidden(program: &str, args: &[&str]) -> std::io::Result<CommandOutput> {
+    #[cfg(windows)]
+    let mut command = std::process::Command::new(resolve_tool(program));
+    #[cfg(not(windows))]
     let mut command = std::process::Command::new(program);
     command.args(args);
     #[cfg(windows)]

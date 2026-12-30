@@ -243,8 +243,15 @@ pub fn find_duplicates(
 }
 
 /// Paths in `paths` that are all inside `root` (used to validate deletions).
+/// Rejects any `..` traversal component.
 pub fn all_within(root: &Path, paths: &[PathBuf]) -> bool {
-    paths.iter().all(|path| path.starts_with(root))
+    use std::path::Component;
+    if root.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    paths.iter().all(|path| {
+        !path.components().any(|c| matches!(c, Component::ParentDir)) && path.starts_with(root)
+    })
 }
 
 #[cfg(test)]
@@ -294,5 +301,9 @@ mod tests {
         let root = Path::new(r"C:\Users\me");
         assert!(all_within(root, &[PathBuf::from(r"C:\Users\me\a.txt")]));
         assert!(!all_within(root, &[PathBuf::from(r"C:\Windows\a.txt")]));
+        assert!(!all_within(
+            root,
+            &[PathBuf::from(r"C:\Users\me\..\..\Windows\a.txt")]
+        ));
     }
 }

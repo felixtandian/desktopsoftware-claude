@@ -47,13 +47,20 @@ function Row({ program, busy, canUpdate, onUpdate, onIgnore }: { program: Progra
   );
 }
 
+type PendingUpdate = {
+  id: string;
+  name: string;
+  installed: string | null;
+  latest: string | null;
+};
+
 /** Driver Booster: every installed program against the newest versions, and the software of the devices. */
 export function ProgramsPage() {
   const { report, phase, updating, error, load, check, update, setIgnored } = useProgramStore();
   const progress = useJobProgress(['programCheck', 'programUpdate']);
   const [filter, setFilter] = useState<ProgramFilter>('updates');
   const [search, setSearch] = useState('');
-  const [confirm, setConfirm] = useState<Program[] | null>(null);
+  const [confirm, setConfirm] = useState<PendingUpdate[] | null>(null);
 
   useEffect(() => void load(), [load]);
 
@@ -117,7 +124,24 @@ export function ProgramsPage() {
         </GlassCard>
       )}
 
-      {report && <GearCard gear={report.gear} unnamed={report.unnamedGear} busy={updating} onUpdate={(id) => void update([id])} />}
+      {report && (
+        <GearCard
+          gear={report.gear}
+          unnamed={report.unnamedGear}
+          busy={updating}
+          onUpdate={(id) => {
+            const match = report.gear.find((item) => item.wingetId === id);
+            setConfirm([
+              {
+                id,
+                name: match?.program ?? match?.maker ?? id,
+                installed: match?.installed ?? null,
+                latest: match?.latest ?? null,
+              },
+            ]);
+          }}
+        />
+      )}
 
       {report && report.programs.length > 0 && (
         <GlassCard title="Programs" subtitle="Updates are installed by winget from the maker’s own download.">
@@ -152,7 +176,10 @@ export function ProgramsPage() {
             <p>winget downloads each installer from its maker and runs it, accepting its license terms. Close the programs first. Some installers show a Windows permission prompt.</p>
             <ul className="max-h-40 overflow-auto text-[12px]">
               {confirm?.map((program) => (
-                <li key={program.id} className="truncate">• {program.name}: {program.installed} → {program.latest}</li>
+                <li key={program.id} className="truncate">
+                  • {program.name}
+                  {program.installed || program.latest ? `: ${program.installed ?? 'unknown'} → ${program.latest ?? 'latest'}` : ''}
+                </li>
               ))}
             </ul>
           </div>

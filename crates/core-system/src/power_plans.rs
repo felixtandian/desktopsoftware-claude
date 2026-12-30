@@ -39,9 +39,14 @@ pub struct RemovedPlan {
 /// Ultimate Performance (hidden by default on many machines).
 pub const ULTIMATE_PERFORMANCE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 
+fn powercfg_exe() -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
+    format!(r"{root}\System32\powercfg.exe")
+}
+
 /// Lists all power plans, marking the active one.
 pub fn list() -> Vec<PowerPlan> {
-    let Ok(output) = crate::os::hidden_command("powercfg").arg("/L").output() else {
+    let Ok(output) = crate::os::hidden_command(powercfg_exe()).arg("/L").output() else {
         return Vec::new();
     };
     parse_plans(&String::from_utf8_lossy(&output.stdout))
@@ -88,7 +93,7 @@ pub fn set_active(guid: &str) -> Result<(), String> {
     if !is_guid(guid) {
         return Err(format!("invalid power plan id: {guid}"));
     }
-    let status = crate::os::hidden_command("powercfg")
+    let status = crate::os::hidden_command(powercfg_exe())
         .args(["/S", guid])
         .status()
         .map_err(|error| error.to_string())?;
@@ -101,7 +106,7 @@ pub fn set_active(guid: &str) -> Result<(), String> {
 
 /// Restores the Ultimate Performance plan and returns its GUID.
 pub fn enable_ultimate_performance() -> Result<(), String> {
-    let status = crate::os::hidden_command("powercfg")
+    let status = crate::os::hidden_command(powercfg_exe())
         .args(["-duplicatescheme", ULTIMATE_PERFORMANCE_GUID])
         .status()
         .map_err(|error| error.to_string())?;
@@ -114,7 +119,7 @@ pub fn enable_ultimate_performance() -> Result<(), String> {
 
 /// Runs powercfg and turns a non-zero exit into its own message.
 fn powercfg(args: &[&str]) -> Result<(), String> {
-    let output = crate::os::hidden_command("powercfg")
+    let output = crate::os::hidden_command(powercfg_exe())
         .args(args)
         .output()
         .map_err(|error| error.to_string())?;

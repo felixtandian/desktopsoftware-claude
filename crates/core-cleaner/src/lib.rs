@@ -38,9 +38,8 @@ pub fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn modified_ms(path: &Path) -> i64 {
-    std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
+fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+    meta.modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64)
@@ -54,6 +53,9 @@ pub fn plan(env: &dyn Env, target: CleanTarget, now: i64) -> CleanPlan {
     let mut skipped = Vec::new();
 
     for root in paths::roots_for(env, target) {
+        if paths::has_any_reparse_point(&root) {
+            continue;
+        }
         if let Ok(canonical_root) = std::fs::canonicalize(&root) {
             walk(
                 target,
@@ -130,7 +132,7 @@ fn walk(
                         .unwrap_or_default(),
                 ) {
                     continue;
-                } else if modified_ms(&valid) > cutoff_ms {
+                } else if modified_ms(&meta) > cutoff_ms {
                     skipped.push(SkippedFile {
                         path: valid.to_string_lossy().to_string(),
                         reason: SkipReason::TooRecent,
@@ -139,7 +141,7 @@ fn walk(
                     files.push(PlannedFile {
                         path: valid.to_string_lossy().to_string(),
                         size_bytes: meta.len(),
-                        modified_ms: modified_ms(&valid),
+                        modified_ms: modified_ms(&meta),
                     });
                 }
             }
@@ -184,6 +186,22 @@ pub fn execute_with_progress(
     for (index, file) in plan.files.iter().enumerate() {
         progress(index, total);
         let path = PathBuf::from(&file.path);
+        // Re-validate immediately before stashing to close TOCTOU symlink/junction swaps.
+        let safe_to_stash = paths::normalize(&path).is_ok()
+            && !paths::has_any_reparse_point(&path)
+            && std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file());
+        if !safe_to_stash {
+            receipts.push(CleanReceipt {
+                path: file.path.clone(),
+                size_bytes: 0,
+                status: CleanStatus::Failed {
+                    error: "skipped: file changed, is a directory, or is a symbolic link/junction"
+                        .to_owned(),
+                },
+                restore_id: None,
+            });
+            continue;
+        }
         match quarantine.stash(&path, now) {
             Ok(entry) => {
                 freed_bytes += entry.size_bytes;

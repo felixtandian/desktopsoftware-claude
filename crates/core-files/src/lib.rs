@@ -480,9 +480,64 @@ pub(crate) fn unix_ms(time: std::time::SystemTime) -> Option<i64> {
     i64::try_from(since.as_millis()).ok()
 }
 
+/// Returns true if `path` is a drive root, core Windows system directory,
+/// user profile root, or inside critical OS directories (`System32`,
+/// `SysWOW64`, `WinSxS`, `Boot`, `Servicing`). Refused for deletion/rename
+/// so running elevated cannot accidentally recycle or rename Windows itself.
+pub fn is_protected_system_path(path: &Path) -> bool {
+    use std::path::Component;
+
+    let normalized = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let normals: Vec<String> = normalized
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if normals.is_empty() {
+        return true;
+    }
+    let first = normals[0].as_str();
+    if normals.len() == 1
+        && matches!(
+            first,
+            "windows"
+                | "program files"
+                | "program files (x86)"
+                | "programdata"
+                | "users"
+                | "recovery"
+                | "system volume information"
+                | "$recycle.bin"
+        )
+    {
+        return true;
+    }
+    if first == "windows"
+        && normals.len() >= 2
+        && matches!(
+            normals[1].as_str(),
+            "system32" | "syswow64" | "winsxs" | "boot" | "servicing"
+        )
+    {
+        return true;
+    }
+    if first == "users" && normals.len() == 2 {
+        return true;
+    }
+    false
+}
+
 /// Moves a file or folder to the Recycle Bin. Recoverable by design; there is
 /// no permanent-delete helper in this crate.
 pub fn delete_to_recycle_bin(path: &Path) -> Result<(), FileError> {
+    if is_protected_system_path(path) {
+        return Err(FileError::Io {
+            path: path.display().to_string(),
+            message: "this is a protected Windows system or user profile folder".to_owned(),
+        });
+    }
     bin::recycle_many(&[path.to_path_buf()], &mut |_| {})
         .pop()
         .map_or(Ok(()), |item| item.result)
@@ -515,6 +570,12 @@ fn recycle(path: &Path) -> Result<(), FileError> {
     };
     use windows::core::PCWSTR;
 
+    if is_protected_system_path(path) {
+        return Err(FileError::Io {
+            path: path.display().to_string(),
+            message: "this is a protected Windows system or user profile folder".to_owned(),
+        });
+    }
     if bin::name_is_changed_by_windows(path) {
         return Err(FileError::Io {
             path: path.display().to_string(),
@@ -791,5 +852,23 @@ mod tests {
         delete_to_recycle_bin(&file).unwrap();
         assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn protected_system_paths_are_rejected() {
+        assert!(is_protected_system_path(Path::new(r"C:\")));
+        assert!(is_protected_system_path(Path::new(r"C:\Windows")));
+        assert!(is_protected_system_path(Path::new(
+            r"C:\Windows\System32\cmd.exe"
+        )));
+        assert!(is_protected_system_path(Path::new(r"C:\Program Files")));
+        assert!(is_protected_system_path(Path::new(r"C:\Users")));
+        assert!(is_protected_system_path(Path::new(r"C:\Users\Felix")));
+        assert!(!is_protected_system_path(Path::new(
+            r"C:\Users\Felix\Downloads\example.zip"
+        )));
+        assert!(!is_protected_system_path(Path::new(
+            r"C:\Windows\Temp\scratch.tmp"
+        )));
     }
 }

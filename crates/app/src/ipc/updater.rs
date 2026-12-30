@@ -31,8 +31,8 @@ pub fn signing_key() -> Option<&'static str> {
 /// What a finished download left ready to install.
 #[derive(Debug, Clone)]
 enum Staged {
-    /// A verified setup wizard to run silently.
-    Installer(PathBuf),
+    /// A verified setup wizard to run silently (re-verified by SHA-256 before launch).
+    Installer { path: PathBuf, sha256: String },
     /// A verified exe staged next to the current one (swapped on start).
     Executable,
 }
@@ -103,21 +103,25 @@ fn updater_exe() -> Option<std::path::PathBuf> {
 pub fn updater_launch(app: AppHandle) -> Result<(), String> {
     let updater = updater_exe().ok_or_else(|| "Utility Updater is missing. Reinstall the app or download the new version from the release page.".to_owned())?;
     let beta = matches!(channel(&app), UpdateChannel::Beta);
-    let mut command = std::process::Command::new(updater);
-    command.args([
-        "--wait-pid".to_owned(),
-        std::process::id().to_string(),
-        "--current".to_owned(),
-        env!("CARGO_PKG_VERSION").to_owned(),
-        "--channel".to_owned(),
-        if beta { "beta" } else { "stable" }.to_owned(),
-    ]);
-    // The elevated sign-in copy updates the installation it came from.
-    if let Some(home) = crate::signin::home_dir() {
-        command.arg("--app-dir").arg(home);
+    let pid = std::process::id().to_string();
+    let ch = if beta { "beta" } else { "stable" };
+    let home = crate::signin::home_dir()
+        .map(|dir| dir.to_string_lossy().trim_end_matches('\\').to_owned());
+    let mut args: Vec<&str> = vec![
+        "--wait-pid",
+        &pid,
+        "--current",
+        env!("CARGO_PKG_VERSION"),
+        "--channel",
+        ch,
+    ];
+    if let Some(dir) = home.as_deref() {
+        args.push("--app-dir");
+        args.push(dir);
     }
-    command
-        .spawn()
+    // Always launch de-elevated: the updater lives in a user-writable folder.
+    core_system::user_process::spawn(&updater, &args)
+        .map(|_| ())
         .map_err(|error| format!("Couldn't start Utility Updater: {error}"))?;
     app.exit(0);
     Ok(())
@@ -149,7 +153,7 @@ pub fn updater_info(app: AppHandle, state: State<'_, UpdaterState>) -> UpdaterIn
             .unwrap()
             .as_ref()
             .map(|staged| match staged {
-                Staged::Installer(_) => "installer",
+                Staged::Installer { .. } => "installer",
                 Staged::Executable => "executable",
             }),
         updater_available: updater_exe().is_some(),
@@ -269,7 +273,9 @@ pub async fn updater_download(app: AppHandle) -> Result<UpdateStatus, String> {
                             &staging,
                         )
                         .map_err(|error| error.to_string())?;
-                    Ok(Staged::Installer(path))
+                    let sha256 =
+                        core_update::sha256_file(&path).map_err(|error| error.to_string())?;
+                    Ok(Staged::Installer { path, sha256 })
                 }
                 _ => {
                     job.progress(
@@ -332,17 +338,18 @@ pub fn updater_install(app: AppHandle, state: State<'_, UpdaterState>) -> Result
         .clone()
         .ok_or_else(|| "Download the update first.".to_owned())?;
     match staged {
-        Staged::Installer(path) => {
-            let mut command = std::process::Command::new(&path);
-            command.args(["/S", "/RELAUNCH"]);
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                const DETACHED_PROCESS: u32 = 0x0000_0008;
-                command.creation_flags(DETACHED_PROCESS);
+        Staged::Installer { path, sha256 } => {
+            let current = core_update::sha256_file(&path)
+                .map_err(|error| format!("Couldn't re-verify the installer: {error}"))?;
+            if current != sha256 {
+                return Err(
+                    "The downloaded installer changed on disk; refusing to run it. Download the update again."
+                        .to_owned(),
+                );
             }
-            command
-                .spawn()
+            // Drop administrator rights before running the per-user installer.
+            core_system::user_process::spawn(&path, &["/S", "/RELAUNCH"])
+                .map(|_| ())
                 .map_err(|error| format!("Couldn't start the installer: {error}"))?;
             // The installer replaces files in use; get out of its way.
             app.exit(0);

@@ -53,7 +53,6 @@ struct CatalogFeature {
     recommendation: Recommendation,
     apply: Vec<CatalogChange>,
     #[serde(default)]
-    #[allow(dead_code)]
     undo: Vec<CatalogChange>,
 }
 
@@ -340,12 +339,31 @@ impl DebloatBackups {
         while let Some(index) = backups.iter().rposition(|backup| backup.item_id == item_id) {
             let backup = backups.remove(index);
             if let Some(task) = backup.key.strip_prefix(TASK_PREFIX) {
-                tasks::set_enabled(task, backup.original.as_deref() != Some("disabled"))
-                    .map_err(DebloatError::Registry)?;
+                let still_owned = backups
+                    .iter()
+                    .any(|other| other.key.eq_ignore_ascii_case(&backup.key));
+                if !still_owned {
+                    tasks::set_enabled(task, backup.original.as_deref() != Some("disabled"))
+                        .map_err(DebloatError::Registry)?;
+                }
             } else {
                 let key = with_hive(item_id, &backup.key);
-                registry::write_backup(&key, &backup.value_name, backup.original.as_deref())
-                    .map_err(DebloatError::Registry)?;
+                let still_owned = if backup.original.as_deref() == Some("deleteKey") {
+                    let prefix = format!("{}\\", key.to_ascii_lowercase());
+                    backups.iter().any(|other| {
+                        let other_key = with_hive(&other.item_id, &other.key).to_ascii_lowercase();
+                        other_key == key.to_ascii_lowercase() || other_key.starts_with(&prefix)
+                    })
+                } else {
+                    backups.iter().any(|other| {
+                        with_hive(&other.item_id, &other.key).eq_ignore_ascii_case(&key)
+                            && other.value_name.eq_ignore_ascii_case(&backup.value_name)
+                    })
+                };
+                if !still_owned {
+                    registry::write_backup(&key, &backup.value_name, backup.original.as_deref())
+                        .map_err(DebloatError::Registry)?;
+                }
             }
             restored += 1;
         }
@@ -466,22 +484,29 @@ pub fn in_effect() -> Vec<String> {
     ids
 }
 
+#[cfg(windows)]
+fn system32_tool(rel: &str) -> std::path::PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    std::path::PathBuf::from(root).join("System32").join(rel)
+}
+
 /// Names of the Appx packages installed for this user, or `None` when they
 /// can't be listed.
 pub fn installed_apps() -> Option<Vec<String>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "Get-AppxPackage | ForEach-Object { $_.Name }",
-            ])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .output()
-            .ok()?;
+        let output =
+            std::process::Command::new(system32_tool(r"WindowsPowerShell\v1.0\powershell.exe"))
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    "Get-AppxPackage | ForEach-Object { $_.Name }",
+                ])
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .output()
+                .ok()?;
         output.status.success().then(|| {
             String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -582,6 +607,20 @@ impl Saved<'_> {
     }
 }
 
+fn undo_delete_keys(item_id: &str) -> Vec<String> {
+    all_features()
+        .find(|feature| feature.id == item_id)
+        .map(|feature| {
+            feature
+                .undo
+                .iter()
+                .filter(|change| change.value == "deleteKey")
+                .map(|change| change.key.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn apply_item(
     item: &DebloatItem,
     changes: &[&RegistryChange],
@@ -590,6 +629,22 @@ fn apply_item(
 ) -> Result<String, DebloatError> {
     if changes.is_empty() {
         return Err(DebloatError::Unknown(item.id.clone()));
+    }
+    // For key-existence tweaks whose catalog `undo` uses `deleteKey`, record a
+    // cleanup marker before writing if the key did not exist beforehand.
+    let mut undo_key_markers = 0usize;
+    for (idx, undo_key) in undo_delete_keys(&item.id).into_iter().enumerate() {
+        if !registry::key_exists(&undo_key).map_err(DebloatError::Registry)? {
+            saved.add(vec![DebloatBackup {
+                id: format!("{}-{now_ms}-undo-key-{idx}", item.id),
+                item_id: item.id.clone(),
+                applied_at_ms: now_ms,
+                key: undo_key,
+                value_name: "@".to_owned(),
+                original: Some("deleteKey".to_owned()),
+            }])?;
+            undo_key_markers += 1;
+        }
     }
     let mut applied = 0usize;
     for (index, change) in changes.iter().enumerate() {
@@ -615,14 +670,28 @@ fn apply_item(
                 // Part of it may be gone already; then the backup stays.
                 if registry::snapshot_key(&change.key).is_ok_and(|now| now == snapshot) {
                     saved.forget(count);
+                    if applied == 0 && undo_key_markers > 0 {
+                        saved.forget(undo_key_markers);
+                    }
                 }
                 return Err(DebloatError::Registry(error));
             }
             applied += 1;
             continue;
         }
-        let original =
-            registry::read_raw(&change.key, &change.value_name).map_err(DebloatError::Registry)?;
+        // If another applied item already owns this exact (key, value_name),
+        // inherit the true pre-debloat original rather than snapshotting the
+        // already-modified value.
+        let existing_original = saved.list.iter().find(|backup| {
+            backup.key.eq_ignore_ascii_case(&change.key)
+                && backup.value_name.eq_ignore_ascii_case(&change.value_name)
+                && backup.original.as_deref() != Some("deleteKey")
+        });
+        let original = match existing_original {
+            Some(prior) => prior.original.clone(),
+            None => registry::read_raw(&change.key, &change.value_name)
+                .map_err(DebloatError::Registry)?,
+        };
         saved.add(vec![DebloatBackup {
             id: format!("{}-{now_ms}-{index}", item.id),
             item_id: item.id.clone(),
@@ -633,6 +702,9 @@ fn apply_item(
         }])?;
         if let Err(error) = registry::write(&change.key, &change.value_name, &change.value) {
             saved.forget(1);
+            if applied == 0 && undo_key_markers > 0 {
+                saved.forget(undo_key_markers);
+            }
             return Err(DebloatError::Registry(error));
         }
         applied += 1;
@@ -690,7 +762,7 @@ mod tasks {
     fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new("schtasks.exe")
+        std::process::Command::new(super::system32_tool("schtasks.exe"))
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
@@ -772,14 +844,28 @@ mod tasks {
     }
 }
 
+/// Validates an Appx package spec (comma-separated package prefixes) with a
+/// strict ASCII allowlist so neither ASCII nor Unicode PowerShell quotes can
+/// inject commands.
+fn is_valid_package_spec(package: &str) -> bool {
+    !package.trim().is_empty()
+        && package
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b',' | b' '))
+        && package
+            .split(',')
+            .map(str::trim)
+            .any(|name| !name.is_empty())
+}
+
 /// Removes an Appx package for the current user. Not automatically
 /// reversible: the app has to be reinstalled from the Store.
 fn remove_app(package: &str) -> Result<(), DebloatError> {
+    if !is_valid_package_spec(package) {
+        return Err(DebloatError::Appx("invalid package name".to_owned()));
+    }
     #[cfg(windows)]
     {
-        if package.contains('\'') || package.contains('"') {
-            return Err(DebloatError::Appx("invalid package name".to_owned()));
-        }
         // A few apps have changed their name: "Old,New", as in `app_installed`.
         let names: Vec<String> = package
             .split(',')
@@ -794,18 +880,19 @@ fn remove_app(package: &str) -> Result<(), DebloatError> {
              $p | Remove-AppxPackage -ErrorAction Stop"
         );
         use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new("powershell")
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
-            .output()
-            .map_err(|error| DebloatError::Appx(error.to_string()))?;
+        let output =
+            std::process::Command::new(system32_tool(r"WindowsPowerShell\v1.0\powershell.exe"))
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    &script,
+                ])
+                .output()
+                .map_err(|error| DebloatError::Appx(error.to_string()))?;
         if output.status.success() {
             Ok(())
         } else {
@@ -914,15 +1001,31 @@ mod registry {
         )
     }
 
+    pub fn key_exists(path: &str) -> Result<bool, String> {
+        let (hive, subkey) = split_key(path)?;
+        if subkey.trim().is_empty() {
+            return Ok(true);
+        }
+        let root = RegKey::predef(hive.handle());
+        match root.open_subkey_with_flags(subkey, KEY_READ) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     pub fn read_raw(path: &str, name: &str) -> Result<Option<String>, String> {
         let (hive, subkey) = split_key(path)?;
         let root = RegKey::predef(hive.handle());
-        let Ok(key) = root.open_subkey_with_flags(subkey, KEY_READ) else {
-            return Ok(None);
+        let key = match root.open_subkey_with_flags(subkey, KEY_READ) {
+            Ok(key) => key,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
         };
         match key.get_raw_value(value_name(name)) {
             Ok(raw) => Ok(Some(serialize_raw(&raw))),
-            Err(_) => Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
         }
     }
 
@@ -978,11 +1081,15 @@ mod registry {
     }
 
     /// Restores a backed-up original: raw values exactly, legacy textual
-    /// values through the normal writer, `None` deletes the value.
+    /// values through the normal writer, `None` deletes the value, and
+    /// `"deleteKey"` deletes a newly created subkey.
     pub fn write_backup(path: &str, name: &str, original: Option<&str>) -> Result<(), String> {
         let Some(original) = original else {
             return write(path, name, "delete");
         };
+        if original == "deleteKey" {
+            return delete_key(path);
+        }
         if let Some(rest) = original.strip_prefix("raw:") {
             let (raw_type, hex) = rest.split_once(':').unwrap_or(("1", rest));
             let raw_type: u32 = raw_type
@@ -1011,8 +1118,10 @@ mod registry {
     pub fn snapshot_key(path: &str) -> Result<Vec<(String, String, Option<String>)>, String> {
         let (hive, subkey) = split_key(path)?;
         let root = RegKey::predef(hive.handle());
-        let Ok(key) = root.open_subkey_with_flags(subkey, KEY_READ) else {
-            return Ok(Vec::new());
+        let key = match root.open_subkey_with_flags(subkey, KEY_READ) {
+            Ok(key) => key,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.to_string()),
         };
         let mut values = Vec::new();
         collect(&key, path, &mut values)?;
@@ -1046,6 +1155,9 @@ mod registry {
 
     pub fn delete_key(path: &str) -> Result<(), String> {
         let (hive, subkey) = split_key(path)?;
+        if subkey.trim().is_empty() {
+            return Err("refusing to delete a registry hive root".to_owned());
+        }
         let root = RegKey::predef(hive.handle());
         match root.delete_subkey_all(subkey) {
             // Two paths can lead to one key, which is gone after the first.
@@ -1070,6 +1182,12 @@ mod registry {
         f(guard.get_or_insert_with(std::collections::HashMap::new))
     }
 
+    pub fn key_exists(path: &str) -> Result<bool, String> {
+        Ok(with_store(|map| {
+            map.keys().any(|(k, _)| k.eq_ignore_ascii_case(path))
+        }))
+    }
+
     pub fn read_raw(path: &str, name: &str) -> Result<Option<String>, String> {
         Ok(with_store(|map| {
             map.get(&(path.into(), name.into())).cloned()
@@ -1090,6 +1208,7 @@ mod registry {
 
     pub fn write_backup(path: &str, name: &str, original: Option<&str>) -> Result<(), String> {
         match original {
+            Some("deleteKey") => delete_key(path),
             Some(original) => write(path, name, original),
             None => write(path, name, "delete"),
         }
@@ -1099,7 +1218,17 @@ mod registry {
         Ok(Vec::new())
     }
 
-    pub fn delete_key(_path: &str) -> Result<(), String> {
+    pub fn delete_key(path: &str) -> Result<(), String> {
+        if !path.contains('\\') || path.ends_with('\\') {
+            return Err("refusing to delete a registry hive root".to_owned());
+        }
+        with_store(|map| {
+            let prefix = format!("{}\\", path.to_ascii_lowercase());
+            map.retain(|(k, _), _| {
+                let lower = k.to_ascii_lowercase();
+                lower != path.to_ascii_lowercase() && !lower.starts_with(&prefix)
+            });
+        });
         Ok(())
     }
 }
@@ -1404,5 +1533,87 @@ mod tests {
         assert!(!tasks::enabled_false(enabled));
         assert!(tasks::enabled_false(disabled));
         assert!(!tasks::enabled_false(implicit));
+    }
+
+    #[test]
+    fn overlapping_items_preserve_true_original_in_any_revert_order() {
+        let dir = std::env::temp_dir().join(format!("debloat-overlap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let backups = DebloatBackups::open(&dir);
+
+        let key = r"HKEY_CURRENT_USER\Software\WindowsAllInOneUtility\tests-overlap";
+        registry::write(key, "Shared", "dword:2").unwrap();
+        let seeded = registry::read_raw(key, "Shared").unwrap();
+
+        let make_item = |id: &str| DebloatItem {
+            id: id.to_owned(),
+            category: "Test".to_owned(),
+            name: id.to_owned(),
+            description: String::new(),
+            recommendation: Recommendation::Safe,
+            privilege: Privilege::Standard,
+            kind: ChangeKind::Registry,
+            target: key.to_owned(),
+            windows11_only: false,
+            choice: None,
+        };
+        let plan = DebloatPlan {
+            plan_id: "overlap-plan".to_owned(),
+            items: vec![make_item("item-a"), make_item("item-b")],
+            changes: vec![
+                RegistryChange {
+                    item_id: "item-a".to_owned(),
+                    key: key.to_owned(),
+                    value_name: "Shared".to_owned(),
+                    value: "dword:4".to_owned(),
+                },
+                RegistryChange {
+                    item_id: "item-b".to_owned(),
+                    key: key.to_owned(),
+                    value_name: "Shared".to_owned(),
+                    value: "dword:3".to_owned(),
+                },
+            ],
+            created_at_ms: 1,
+        };
+
+        let report = apply(&plan, &backups, 1).unwrap();
+        assert_eq!(report.failed_count, 0, "{:?}", report.receipts);
+
+        // Reverting item-a first must NOT corrupt item-b's backup or restore a stale value.
+        assert!(backups.revert("item-a").unwrap());
+        // Reverting item-b next must restore the true pre-debloat value (dword:2).
+        assert!(backups.revert("item-b").unwrap());
+        assert_eq!(registry::read_raw(key, "Shared").unwrap(), seeded);
+
+        registry::delete_key(key).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delete_key_refuses_hive_root() {
+        assert!(registry::delete_key("HKCU").is_err());
+        assert!(registry::delete_key("HKEY_LOCAL_MACHINE\\").is_err());
+    }
+
+    #[test]
+    fn package_spec_rejects_quotes_and_unicode_quotes() {
+        assert!(is_valid_package_spec("Microsoft.BingNews"));
+        assert!(is_valid_package_spec("Old.App, New.App-2_0"));
+        assert!(!is_valid_package_spec(""));
+        assert!(!is_valid_package_spec("Bad'App"));
+        assert!(!is_valid_package_spec("Bad\u{2019}App; calc.exe"));
+        assert!(!is_valid_package_spec("Bad$(whoami)"));
+    }
+
+    #[test]
+    fn store_removal_is_marked_danger() {
+        let all = catalog();
+        let store = all
+            .iter()
+            .find(|item| item.id == "appx-microsoft.windowsstore")
+            .unwrap();
+        assert_eq!(store.recommendation, Recommendation::Danger);
     }
 }

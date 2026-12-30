@@ -125,9 +125,10 @@ pub fn create(
     progress(packages.len(), packages.len(), "Done");
     manifest.size_bytes = folder_size(&dir);
     write_manifest(&dir, &manifest)?;
-    if manifest.drivers.is_empty() && !manifest.failed.is_empty() {
+    if !manifest.failed.is_empty() {
         return Err(format!(
-            "No driver could be exported. Administrator rights are required. First error: {}",
+            "{} driver(s) could not be backed up; stopping before installing. First error: {}",
+            manifest.failed.len(),
             manifest.failed[0]
         ));
     }
@@ -162,8 +163,34 @@ pub fn load(root: &Path, id: &str) -> Result<BackupManifest, String> {
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
-fn package_dir(root: &Path, backup: &BackupManifest, driver: &BackupDriver) -> PathBuf {
-    root.join(&backup.id).join(&driver.folder)
+fn is_safe_folder(folder: &str) -> bool {
+    !folder.is_empty()
+        && folder != "."
+        && folder != ".."
+        && !folder.contains(['/', '\\', ':'])
+        && !folder.contains("..")
+}
+
+fn is_oem_inf(inf: &str) -> bool {
+    let lower = inf.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("oem") else {
+        return false;
+    };
+    let Some(digits) = rest.strip_suffix(".inf") else {
+        return false;
+    };
+    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn package_dir(
+    root: &Path,
+    backup: &BackupManifest,
+    driver: &BackupDriver,
+) -> Result<PathBuf, String> {
+    if !is_safe_folder(&backup.id) || !is_safe_folder(&driver.folder) {
+        return Err("Invalid driver backup folder name.".to_owned());
+    }
+    Ok(root.join(&backup.id).join(&driver.folder))
 }
 
 /// Codes of pnputil besides 0 that mean the package is in the driver store:
@@ -192,7 +219,7 @@ pub fn restore(
     let mut results = Vec::new();
     for (index, driver) in drivers.iter().enumerate() {
         progress(index, drivers.len(), &driver.device_name);
-        let pattern = package_dir(root, &backup, driver).join("*.inf");
+        let pattern = package_dir(root, &backup, driver)?.join("*.inf");
         let pattern = pattern.to_string_lossy().into_owned();
         let (ok, message) = match run_hidden("pnputil.exe", &["/add-driver", &pattern, "/install"])
         {
@@ -247,6 +274,9 @@ pub fn rollback(
         ));
     }
     if let Some(new_inf) = new_inf.filter(|inf| !inf.eq_ignore_ascii_case(old_inf)) {
+        if !is_oem_inf(new_inf) {
+            return Err(format!("Refusing invalid driver package name: {new_inf}"));
+        }
         // Until then the device keeps the newer one.
         let removed = run_hidden("pnputil.exe", &["/delete-driver", new_inf, "/uninstall"])
             .map_err(|error| error.to_string())?;
@@ -280,5 +310,19 @@ mod tests {
     #[test]
     fn lists_nothing_for_missing_root() {
         assert!(list(Path::new("Z:\\definitely-missing")).is_empty());
+    }
+
+    #[test]
+    fn validates_backup_folder_and_oem_inf_names() {
+        assert!(is_safe_folder("oem42"));
+        assert!(!is_safe_folder(""));
+        assert!(!is_safe_folder(".."));
+        assert!(!is_safe_folder("..\\other"));
+        assert!(!is_safe_folder("C:\\Windows"));
+        assert!(is_oem_inf("oem12.inf"));
+        assert!(is_oem_inf("OEM0.INF"));
+        assert!(!is_oem_inf("/force"));
+        assert!(!is_oem_inf("oem.inf"));
+        assert!(!is_oem_inf("foo.inf"));
     }
 }

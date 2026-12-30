@@ -858,8 +858,26 @@ pub async fn drivers_ghosts_remove(
             "driverFix",
             format!("Remove {} invalid devices", device_ids.len()),
         );
+        job.progress(None, "Verifying disconnected devices");
+        let current_ghosts: std::collections::HashSet<String> = fixes::ghost_devices()?
+            .into_iter()
+            .map(|ghost| ghost.device_id.to_ascii_lowercase())
+            .collect();
+        let verified_ids: Vec<String> = device_ids
+            .iter()
+            .filter(|id| current_ghosts.contains(&id.to_ascii_lowercase()))
+            .cloned()
+            .collect();
+        if verified_ids.is_empty() {
+            job.finish(
+                false,
+                "None of the selected devices are currently disconnected.",
+                None,
+            );
+            return Err("Refusing to remove active or unknown devices.".to_owned());
+        }
         job.progress(None, "Removing disconnected devices");
-        let report = fixes::remove_devices(&device_ids);
+        let report = fixes::remove_devices(&verified_ids);
         record_fix(&app, &report);
         let removed = report.steps.iter().filter(|step| step.ok).count();
         job.finish(

@@ -157,6 +157,7 @@ export function DriverToolsPage() {
 
       <ConfirmDialog
         open={confirmFix !== null}
+        tone={confirmFix === 'network' ? 'danger' : 'default'}
         title={confirmFix === 'sound' ? 'Fix no sound?' : 'Fix network failure?'}
         body={
           confirmFix === 'sound'

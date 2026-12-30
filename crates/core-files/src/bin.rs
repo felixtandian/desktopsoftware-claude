@@ -35,9 +35,23 @@ pub struct Recycled {
 /// Windows' engine. Never deletes for good. `progress` hears how many are done.
 pub fn recycle_many(paths: &[PathBuf], progress: &mut dyn FnMut(usize)) -> Vec<Recycled> {
     let mut done = Vec::with_capacity(paths.len());
+    let mut allowed = Vec::with_capacity(paths.len());
+    for path in paths {
+        if crate::is_protected_system_path(path) {
+            done.push(Recycled {
+                path: path.clone(),
+                result: Err(FileError::Io {
+                    path: path.display().to_string(),
+                    message: "this is a protected Windows system or user profile folder".to_owned(),
+                }),
+            });
+        } else {
+            allowed.push(path.clone());
+        }
+    }
     let mut rest = Vec::new();
     #[cfg(windows)]
-    for group in windows_way::by_drive(paths) {
+    for group in windows_way::by_drive(&allowed) {
         let before = done.len();
         let left = windows_way::rename_into_bin(&group, &mut |path| {
             done.push(Recycled {
@@ -51,7 +65,7 @@ pub fn recycle_many(paths: &[PathBuf], progress: &mut dyn FnMut(usize)) -> Vec<R
         rest.extend(left);
     }
     #[cfg(not(windows))]
-    rest.extend_from_slice(paths);
+    rest.extend(allowed);
     progress(done.len());
     for path in rest {
         let result = crate::recycle_with_windows(&path);
@@ -222,6 +236,9 @@ mod windows_way {
 
         /// The size of an item this way is right for, else nothing.
         fn may_take(&self, path: &Path) -> Option<u64> {
+            if super::name_is_changed_by_windows(path) {
+                return None;
+            }
             let text = path.to_string_lossy().to_lowercase();
             let plain = text.strip_prefix(r"\\?\").unwrap_or(&text);
             if plain.starts_with(&self.all_bins) || plain.ends_with('\\') {

@@ -146,20 +146,41 @@ pub async fn delete_to_bin(app: AppHandle, path: String) -> Result<(), String> {
     .await
 }
 
+fn explorer_exe() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
+    PathBuf::from(root).join("explorer.exe")
+}
+
+fn safe_user_arg(path: &std::path::Path) -> Result<String, String> {
+    let text = path.to_string_lossy();
+    let trimmed = if text.len() > 3 {
+        text.trim_end_matches(['\\', '/']).to_owned()
+    } else if text.ends_with('\\') {
+        format!("{text}.")
+    } else {
+        text.into_owned()
+    };
+    if trimmed.contains('"') {
+        return Err("Path contains invalid quote characters.".to_owned());
+    }
+    Ok(trimmed)
+}
+
 /// Opens a path in File Explorer (selects it when it is a file).
 #[tauri::command]
 pub fn reveal_path(path: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
-    let mut command = std::process::Command::new("explorer");
-    if target.is_dir() {
-        command.arg(&target);
-    } else {
-        command.arg(format!("/select,{}", target.display()));
+    if !target.exists() {
+        return Err("That path no longer exists.".to_owned());
     }
-    command
-        .spawn()
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    let arg = safe_user_arg(&target)?;
+    let explorer = explorer_exe();
+    if target.is_dir() {
+        core_system::user_process::spawn(&explorer, &[&arg]).map(|_| ())
+    } else {
+        let select = format!("/select,{arg}");
+        core_system::user_process::spawn(&explorer, &[&select]).map(|_| ())
+    }
 }
 
 // -- Space analyzer ----------------------------------------------------------
@@ -312,7 +333,16 @@ fn human_size(bytes: u64) -> String {
 
 #[tauri::command]
 pub fn file_open(path: String) -> Result<(), String> {
-    core_files::shell::open(std::path::Path::new(&path)).map_err(|error| error.to_string())
+    let target = std::path::Path::new(&path);
+    if core_system::elevation::is_elevated() {
+        if !target.exists() {
+            return Err("That path no longer exists.".to_owned());
+        }
+        // Drop administrator rights by delegating to non-elevated Explorer.
+        let arg = safe_user_arg(target)?;
+        return core_system::user_process::spawn(&explorer_exe(), &[&arg]).map(|_| ());
+    }
+    core_files::shell::open(target).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -342,7 +372,24 @@ pub fn file_rename(
 
 #[tauri::command]
 pub fn open_terminal_here(path: String) -> Result<(), String> {
-    core_files::shell::open_terminal(std::path::Path::new(&path)).map_err(|error| error.to_string())
+    let dir = std::path::Path::new(&path);
+    if core_system::elevation::is_elevated() {
+        if !dir.is_dir() {
+            return Err("Not a folder.".to_owned());
+        }
+        let arg = safe_user_arg(dir)?;
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            let wt = PathBuf::from(local).join(r"Microsoft\WindowsApps\wt.exe");
+            if wt.is_file() {
+                return core_system::user_process::spawn(&wt, &["-d", &arg]).map(|_| ());
+            }
+        }
+        return Err(
+            "Windows Terminal (wt.exe) is required to open a standard terminal while running as administrator."
+                .to_owned(),
+        );
+    }
+    core_files::shell::open_terminal(dir).map_err(|error| error.to_string())
 }
 
 /// Shows the native Explorer menu ("Show more options") at a point given
@@ -354,6 +401,12 @@ pub fn shell_context_menu(
     x: f64,
     y: f64,
 ) -> Result<(), String> {
+    if core_system::elevation::is_elevated() {
+        return Err(
+            "Native Explorer shell extensions are disabled while running as administrator. Use 'Show in Explorer' instead."
+                .to_owned(),
+        );
+    }
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     let origin = window.inner_position().map_err(|error| error.to_string())?;
     let scale = window.scale_factor().map_err(|error| error.to_string())?;

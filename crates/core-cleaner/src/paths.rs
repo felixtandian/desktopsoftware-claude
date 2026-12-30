@@ -97,7 +97,12 @@ pub fn roots_for(env: &dyn Env, target: super::CleanTarget) -> Vec<PathBuf> {
             .collect(),
         T::FirefoxCache => in_local(&["Mozilla", "Firefox", "Profiles"])
             .and_then(|profiles| std::fs::read_dir(profiles).ok())
-            .map(|read| read.flatten().map(|entry| entry.path().join("cache2")).collect())
+            .map(|read| {
+                read.flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path().join("cache2"))
+                    .collect()
+            })
             .unwrap_or_default(),
         T::ShaderCache => [
             in_local(&["D3DSCache"]),
@@ -146,7 +151,46 @@ pub fn roots_for(env: &dyn Env, target: super::CleanTarget) -> Vec<PathBuf> {
         .flatten()
         .collect(),
     };
-    roots.into_iter().filter(|root| root.is_dir()).collect()
+    roots
+        .into_iter()
+        .filter(|root| root.is_dir() && is_safe_root(env, root))
+        .collect()
+}
+
+/// Rejects dangerous root paths (drive roots, Windows, Program Files, user
+/// profile root, or reparse points) in case an environment variable like
+/// `TEMP` or `LOCALAPPDATA` is misconfigured.
+pub fn is_safe_root(env: &dyn Env, path: &Path) -> bool {
+    let Ok(normalized) = normalize(path) else {
+        return false;
+    };
+    let normals: Vec<String> = normalized
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(part) => Some(part.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    if normals.is_empty() {
+        return false;
+    }
+    if normals.len() == 1
+        && matches!(
+            normals[0].as_str(),
+            "windows" | "program files" | "program files (x86)" | "programdata" | "users"
+        )
+    {
+        return false;
+    }
+    if let Some(profile) = env.var("USERPROFILE")
+        && let Ok(norm_profile) = normalize(Path::new(&profile))
+        && normalized
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&norm_profile.to_string_lossy())
+    {
+        return false;
+    }
+    !has_any_reparse_point(&normalized)
 }
 
 /// Extra per-file filter: some roots hold files that must stay (only the
@@ -216,17 +260,36 @@ pub fn is_within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(&format!("{root}\\"))
 }
 
-/// Checks that no component of `path` (between `root` and the leaf) is a
-/// reparse point (symlink, junction, mount point).
+/// Checks that no component of `path` (from `root` down to the leaf) is a
+/// reparse point (symlink, junction, mount point). Matches `root`
+/// case-insensitively on Windows.
 #[cfg(windows)]
 pub fn has_reparse_point(root: &Path, path: &Path) -> bool {
-    let Ok(relative) = path.strip_prefix(root) else {
+    if !is_within(path, root) {
         return true;
-    };
+    }
+    let root_count = root.components().count();
     let mut current = root.to_path_buf();
-    for component in relative.components() {
+    if is_reparse_point(&current) {
+        return true;
+    }
+    for component in path.components().skip(root_count) {
         current.push(component);
         if is_reparse_point(&current) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Checks every component of `path` from its drive root to the leaf for a
+/// reparse point.
+#[cfg(windows)]
+pub fn has_any_reparse_point(path: &Path) -> bool {
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        if matches!(component, Component::Normal(_)) && is_reparse_point(&current) {
             return true;
         }
     }
@@ -237,16 +300,33 @@ pub fn has_reparse_point(root: &Path, path: &Path) -> bool {
 fn is_reparse_point(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(path)
-        .map(|meta| meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
-        .unwrap_or(false)
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    }
 }
 
 #[cfg(not(windows))]
 pub fn has_reparse_point(_root: &Path, path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
+    has_any_reparse_point(path)
+}
+
+#[cfg(not(windows))]
+pub fn has_any_reparse_point(path: &Path) -> bool {
+    let mut current = PathBuf::new();
+    for component in path.components() {
+        current.push(component);
+        if matches!(component, Component::Normal(_)) {
+            match std::fs::symlink_metadata(&current) {
+                Ok(meta) if meta.file_type().is_symlink() => return true,
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return true,
+            }
+        }
+    }
+    false
 }
 
 /// Full structural check: allowlisted, no traversal, no reparse point.
@@ -366,5 +446,19 @@ mod tests {
         let root = Path::new(r"C:\Temp");
         let path = validate(root, Path::new(r"C:\Temp\sub\a.tmp")).unwrap();
         assert_eq!(path, PathBuf::from(r"C:\Temp\sub\a.tmp"));
+    }
+
+    #[test]
+    fn safe_root_rejects_drive_system_and_profile_roots() {
+        let env = super::super::FixedEnv(vec![("USERPROFILE".into(), r"C:\Users\Alice".into())]);
+        assert!(!is_safe_root(&env, Path::new(r"C:\")));
+        assert!(!is_safe_root(&env, Path::new(r"C:\Windows")));
+        assert!(!is_safe_root(&env, Path::new(r"C:\Program Files")));
+        assert!(!is_safe_root(&env, Path::new(r"C:\Users")));
+        assert!(!is_safe_root(&env, Path::new(r"C:\Users\Alice")));
+        assert!(is_safe_root(
+            &env,
+            Path::new(r"C:\Users\Alice\AppData\Local\Temp")
+        ));
     }
 }

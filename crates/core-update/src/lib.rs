@@ -228,6 +228,22 @@ pub fn parse_checksums(
     Ok(map)
 }
 
+/// Computes the lowercase hex SHA-256 digest of a file on disk.
+pub fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
 /// Verifies an asset against a checksum entry. Never succeeds on a missing entry.
 pub fn verify_asset(bytes: &[u8], name: &str, checksums: &str) -> Result<(), UpdateError> {
     let expected = parse_checksums(checksums)?

@@ -53,8 +53,15 @@ pub fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Renames `path` in place (same folder). Refuses to overwrite.
+/// Renames `path` in place (same folder). Refuses to overwrite or touch
+/// protected Windows system folders.
 pub fn rename(path: &Path, new_name: &str) -> Result<PathBuf, FileError> {
+    if crate::is_protected_system_path(path) {
+        return Err(io(
+            path,
+            "this is a protected Windows system or user profile folder",
+        ));
+    }
     validate_name(new_name).map_err(|message| io(path, message))?;
     let parent = path
         .parent()

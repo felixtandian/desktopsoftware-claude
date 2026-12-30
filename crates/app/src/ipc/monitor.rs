@@ -165,6 +165,13 @@ pub async fn service_control(
     .await
 }
 
+fn find_backup_key(backups: &BTreeMap<String, StartType>, name: &str) -> Option<String> {
+    backups
+        .keys()
+        .find(|key| key.eq_ignore_ascii_case(name))
+        .cloned()
+}
+
 #[tauri::command]
 pub async fn service_set_start_type(
     app: AppHandle,
@@ -174,8 +181,9 @@ pub async fn service_set_start_type(
     crate::jobs::blocking(move || {
         let _guard = backups_lock();
         let mut backups = load_backups(&app)?;
-        // Back up before writing; keep the very first original only.
-        let first = !backups.contains_key(&name);
+        // Back up before writing; keep the very first original only (case-insensitive).
+        let existing_key = find_backup_key(&backups, &name);
+        let first = existing_key.is_none();
         if first {
             let original = services::read_start_type(&name)?;
             backups.insert(name.clone(), original);
@@ -212,23 +220,32 @@ pub async fn service_revert(app: AppHandle, name: String) -> Result<StartType, S
     crate::jobs::blocking(move || {
         let _guard = backups_lock();
         let mut backups = load_backups(&app)?;
-        let original = *backups
-            .get(&name)
-            .ok_or("No saved start type for this service.")?;
-        services::set_start_type(&name, original)?;
-        backups.remove(&name);
-        save_backups(&app, &backups)?;
+        let key = find_backup_key(&backups, &name)
+            .ok_or_else(|| "No saved start type for this service.".to_owned())?;
+        let original = backups[&key];
+        let result = services::set_start_type(&name, original);
+        if result.is_ok() {
+            backups.remove(&key);
+            save_backups(&app, &backups)?;
+        }
         let audit = app.state::<AuditService>();
         audit.record(
             "service.revert",
             "end",
             Privilege::Elevated,
-            AuditOutcome::Success,
+            if result.is_ok() {
+                AuditOutcome::Success
+            } else {
+                AuditOutcome::Failure
+            },
             audit.hash_path(&name),
             "low",
-            format!("{name} restored to {}", original.label()),
+            match &result {
+                Ok(()) => format!("{name} restored to {}", original.label()),
+                Err(error) => error.clone(),
+            },
         );
-        Ok(original)
+        result.map(|()| original)
     })
     .await
 }

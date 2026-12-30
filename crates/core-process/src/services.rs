@@ -21,11 +21,16 @@ const PROTECTED: &[&str] = &[
     "windefend",
     "wdnissvc",
     "securityhealthservice",
+    "mdcoresvc",
+    "sense",
     "eventlog",
     "cryptsvc",
     "dhcp",
     "dnscache",
     "nsi",
+    "nlasvc",
+    "netman",
+    "winhttpautoproxysvc",
     "brokerinfrastructure",
     "coremessagingregistrar",
     "gpsvc",
@@ -38,18 +43,51 @@ const PROTECTED: &[&str] = &[
     "winmgmt",
     "lanmanworkstation",
     "audioendpointbuilder",
+    "audiosrv",
     "keyiso",
     "vaultsvc",
+    "tokenbroker",
+    "appxsvc",
+    "clipsvc",
     "netprofm",
     "wlansvc",
     "appinfo",
     "msiserver",
     "sens",
     "shellhwdetection",
+    "vss",
+    "wuauserv",
+    "usosvc",
+    "waasmedicsvc",
+    "termservice",
+    "hidserv",
 ];
 
 pub fn is_protected(name: &str) -> bool {
     PROTECTED.contains(&name.to_ascii_lowercase().as_str())
+}
+
+/// Refuses kernel/filesystem driver services and Boot/System-start services so
+/// disabling a boot driver (e.g. `stornvme`, `disk`, `ntfs`) can never happen.
+pub fn check_modifiable_config(
+    name: &str,
+    service_type: u32,
+    current_start: u32,
+) -> Result<(), String> {
+    const WIN32_MASK: u32 = 0x0000_0010 | 0x0000_0020; // SERVICE_WIN32
+    const BOOT_START: u32 = 0x0000_0000;
+    const SYSTEM_START: u32 = 0x0000_0001;
+    if service_type & WIN32_MASK == 0 {
+        return Err(format!(
+            "{name} is a Windows driver service and cannot be changed here."
+        ));
+    }
+    if current_start == BOOT_START || current_start == SYSTEM_START {
+        return Err(format!(
+            "{name} is a boot or system-start service and cannot be changed here."
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -345,13 +383,37 @@ mod imp {
         false
     }
 
+    fn query_config_types(service: &Handle) -> Result<(u32, u32), String> {
+        let mut needed = 0u32;
+        // SAFETY: probing required buffer size with a null output pointer.
+        unsafe { QueryServiceConfigW(service.0, std::ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 {
+            return Err(last_error("Couldn't inspect the service configuration"));
+        }
+        let mut buffer: Vec<u64> = vec![0; (needed as usize).div_ceil(8)];
+        let config = buffer.as_mut_ptr().cast::<QUERY_SERVICE_CONFIGW>();
+        // SAFETY: buffer is 8-byte aligned and sized to `needed` bytes.
+        let ok = unsafe {
+            QueryServiceConfigW(service.0, config, (buffer.len() * 8) as u32, &mut needed)
+        };
+        if ok == 0 {
+            return Err(last_error("Couldn't inspect the service configuration"));
+        }
+        // SAFETY: QueryServiceConfigW succeeded and populated `config`.
+        unsafe { Ok(((*config).dwServiceType, (*config).dwStartType)) }
+    }
+
     pub fn control(name: &str, action: ServiceAction) -> Result<(), String> {
         let scm = manager(SC_MANAGER_CONNECT)?;
         let service = open(
             &scm,
             name,
-            SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS,
+            SERVICE_START | SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG,
         )?;
+        if action != ServiceAction::Start {
+            let (svc_type, cur_start) = query_config_types(&service)?;
+            check_modifiable_config(name, svc_type, cur_start)?;
+        }
         if matches!(action, ServiceAction::Stop | ServiceAction::Restart) {
             let mut status = SERVICE_STATUS::default();
             // SAFETY: valid handle and status out-param.
@@ -391,6 +453,8 @@ mod imp {
         };
         let scm = manager(SC_MANAGER_CONNECT)?;
         let service = open(&scm, name, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG)?;
+        let (svc_type, cur_start) = query_config_types(&service)?;
+        check_modifiable_config(name, svc_type, cur_start)?;
         // SAFETY: SERVICE_NO_CHANGE and nulls leave every other field alone.
         let ok = unsafe {
             ChangeServiceConfigW(
@@ -484,6 +548,22 @@ mod tests {
     fn protected_services_refuse_changes() {
         assert!(set_start_type("RpcSs", StartType::Disabled).is_err());
         assert!(control("EventLog", ServiceAction::Stop).is_err());
+        assert!(is_protected("wuauserv"));
+        assert!(is_protected("vss"));
+    }
+
+    #[test]
+    fn driver_and_boot_services_are_refused() {
+        // Kernel driver (0x1) and file system driver (0x2) must be rejected.
+        assert!(check_modifiable_config("stornvme", 0x01, 0x00).is_err());
+        assert!(check_modifiable_config("ntfs", 0x02, 0x03).is_err());
+        // Boot (0x0) and System (0x1) start types must be rejected even on Win32.
+        assert!(check_modifiable_config("bootthing", 0x10, 0x00).is_err());
+        assert!(check_modifiable_config("systhing", 0x20, 0x01).is_err());
+        // Regular Win32 Automatic (0x2), Manual (0x3), Disabled (0x4) are allowed.
+        assert!(check_modifiable_config("Spooler", 0x10, 0x02).is_ok());
+        assert!(check_modifiable_config("WSearch", 0x20, 0x03).is_ok());
+        assert!(check_modifiable_config("Fax", 0x10, 0x04).is_ok());
     }
 
     #[cfg(windows)]

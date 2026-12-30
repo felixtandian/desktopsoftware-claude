@@ -87,7 +87,11 @@ impl AppState {
 
 /// Swaps in a downloaded update before the UI starts: the old binary is
 /// replaced by the staged one and the new version is launched.
+/// Never runs while elevated (the install folder is user-writable).
 fn apply_staged_update() {
+    if core_system::elevation::is_elevated() {
+        return;
+    }
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -158,8 +162,8 @@ pub fn run() {
     core_system::elevation::wait_for_relauncher(5_000);
     ignore_webview_overrides();
     signin::before_start();
-    relaunch_elevated_if_wanted();
     apply_staged_update();
+    relaunch_elevated_if_wanted();
     let guard = logging::init();
 
     tauri::Builder::default()

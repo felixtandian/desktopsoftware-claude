@@ -164,6 +164,8 @@ fn update(args: &Args, app_dir: &Path, handle: &Handle) -> Result<(), Stop> {
             other => network(other),
         })?;
 
+    let verified_sha256 = core_update::sha256_file(&staged)
+        .map_err(|error| Stop::new("Couldn't read the downloaded file", error.to_string(), true))?;
     log(format!("verified {}", staged.display()));
     handle.working(
         "Download verified",
@@ -171,6 +173,16 @@ fn update(args: &Args, app_dir: &Path, handle: &Handle) -> Result<(), Stop> {
         Some(1.0),
     );
     wait_for_app(args, &app_exe, handle)?;
+    let current_sha256 = core_update::sha256_file(&staged)
+        .map_err(|error| Stop::new("Couldn't re-verify the download", error.to_string(), true))?;
+    if current_sha256 != verified_sha256 {
+        return Err(Stop::new(
+            "Download changed before install",
+            "The staged file was modified on disk after verification. Nothing was installed."
+                .to_owned(),
+            true,
+        ));
+    }
 
     match kind {
         InstallKind::Installed => {

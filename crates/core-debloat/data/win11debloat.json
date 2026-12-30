@@ -4500,8 +4500,8 @@
    "id": "appx-microsoft.windowsstore",
    "category": "Bundled apps",
    "name": "Microsoft.WindowsStore",
-   "description": "Removes the bundled Store app package for this user. Reinstall from the Microsoft Store if needed.",
-   "recommendation": "review",
+   "description": "Removes the Microsoft Store for this user. Removing the Store makes reinstalling other Store apps difficult.",
+   "recommendation": "danger",
    "package": "Microsoft.WindowsStore"
   },
   {
@@ -4540,8 +4540,8 @@
    "id": "appx-microsoft.xboxidentityprovider",
    "category": "Bundled apps",
    "name": "Microsoft.XboxIdentityProvider",
-   "description": "Removes the bundled Store app package for this user. Reinstall from the Microsoft Store if needed.",
-   "recommendation": "review",
+   "description": "Removes the Xbox Identity Provider. Breaks Xbox / PC Game Pass sign-in and Store games that rely on Xbox sign-in.",
+   "recommendation": "danger",
    "package": "Microsoft.XboxIdentityProvider"
   },
   {

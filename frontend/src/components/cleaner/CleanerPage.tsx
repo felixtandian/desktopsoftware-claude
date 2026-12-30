@@ -291,13 +291,19 @@ export function CleanerPage() {
         busy={cleaning}
         width="md"
         title={`Clean ${formatBytes(chosenBytes)}?`}
-        description="Files move to quarantine first, so you can restore anything for 30 days. Files modified in the last hour and files in use are skipped."
+        description={
+          chosen.includes('recycleBin')
+            ? chosen.length === 1
+              ? 'Emptying the Recycle Bin is permanent and cannot be undone.'
+              : 'Emptying the Recycle Bin is permanent and cannot be undone. Other selected files move to quarantine for 30 days.'
+            : 'Files move to quarantine first, so you can restore anything for 30 days. Files modified in the last hour and files in use are skipped.'
+        }
         footer={
           <>
             <Button variant="ghost" onClick={() => setReviewing(false)} disabled={cleaning}>
               Cancel
             </Button>
-            <Button variant="primary" icon={Trash2} loading={cleaning} onClick={() => void clean()}>
+            <Button variant={chosen.includes('recycleBin') ? 'danger' : 'primary'} icon={Trash2} loading={cleaning} onClick={() => void clean()}>
               Clean now
             </Button>
           </>

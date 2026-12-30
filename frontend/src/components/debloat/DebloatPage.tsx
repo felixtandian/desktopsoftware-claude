@@ -371,7 +371,7 @@ export function DebloatPage() {
               <Button variant="ghost" onClick={() => setPlan(null)} disabled={busy}>
                 Cancel
               </Button>
-              <Button variant="primary" loading={busy} onClick={() => void apply(true)}>
+              <Button variant={planApps.length > 0 || (plan?.items.some((i) => i.recommendation === 'danger') ?? false) ? 'danger' : 'primary'} loading={busy} onClick={() => void apply(true)}>
                 Apply without restore point
               </Button>
             </>
@@ -380,7 +380,7 @@ export function DebloatPage() {
               <Button variant="ghost" onClick={() => setPlan(null)} disabled={busy}>
                 Cancel
               </Button>
-              <Button variant={planApps.length > 0 ? 'danger' : 'primary'} loading={busy} onClick={() => void apply()}>
+              <Button variant={planApps.length > 0 || (plan?.items.some((i) => i.recommendation === 'danger') ?? false) ? 'danger' : 'primary'} loading={busy} onClick={() => void apply()}>
                 Apply {plan?.items.length ?? 0}
               </Button>
             </>
@@ -418,7 +418,10 @@ export function DebloatPage() {
           <ul className="flex flex-col divide-y divide-[var(--border)] text-[12.5px]">
             {plan?.items.map((item) => (
               <li key={item.id} className="flex items-center justify-between gap-3 py-2">
-                <span className="min-w-0 truncate text-text">{item.name}</span>
+                <span className="min-w-0 truncate text-text">
+                  {item.name}
+                  {item.recommendation === 'danger' && <span className="ml-2 text-[11px] font-semibold text-bad">Risky</span>}
+                </span>
                 <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted">
                   {kindBadge(item)}
                   {item.category}

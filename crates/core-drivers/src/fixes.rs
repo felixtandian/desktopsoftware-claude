@@ -133,9 +133,26 @@ pub fn fix_network(devices: &[DeviceDriver]) -> FixReport {
     report
 }
 
+/// Validates a Windows PnP device instance ID before passing it to `pnputil`.
+/// Rejects flags (`/force`, `-x`), whitespace, and malformed IDs.
+pub fn is_valid_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with(['/', '-'])
+        && id.contains('\\')
+        && !id.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 /// Restarts one device (e.g. after an error).
 pub fn restart_device(device_id: &str) -> FixReport {
     let mut report = FixReport::new("Restart device");
+    if !is_valid_device_id(device_id) {
+        report.steps.push(FixStep {
+            label: "Restart device".to_owned(),
+            ok: false,
+            detail: "Invalid device instance ID.".to_owned(),
+        });
+        return report;
+    }
     report.run(
         "Restart device",
         "pnputil.exe",
@@ -266,6 +283,14 @@ pub fn ghost_devices() -> Result<Vec<GhostDevice>, String> {
 pub fn remove_devices(device_ids: &[String]) -> FixReport {
     let mut report = FixReport::new("Clean invalid device data");
     for id in device_ids {
+        if !is_valid_device_id(id) {
+            report.steps.push(FixStep {
+                label: format!("Remove {id}"),
+                ok: false,
+                detail: "Invalid device instance ID.".to_owned(),
+            });
+            continue;
+        }
         report.run(
             &format!("Remove {id}"),
             "pnputil.exe",
@@ -329,4 +354,23 @@ pub fn driver_report_text(devices: &[DeviceDriver]) -> String {
         ));
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_pnp_device_ids() {
+        assert!(is_valid_device_id(
+            r"PCI\VEN_10DE&DEV_2684&SUBSYS_00000000&REV_A1\4&1234567&0&0008"
+        ));
+        assert!(is_valid_device_id(r"USB\VID_046D&PID_C539\5&1A2B3C&0&1"));
+        assert!(!is_valid_device_id(""));
+        assert!(!is_valid_device_id("/force"));
+        assert!(!is_valid_device_id("/subtree"));
+        assert!(!is_valid_device_id("-x"));
+        assert!(!is_valid_device_id("not-a-device-id"));
+        assert!(!is_valid_device_id(r"PCI\VEN_10DE /force"));
+    }
 }
