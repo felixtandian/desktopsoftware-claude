@@ -22,4 +22,6 @@ windows-core.workspace = true
 windows-numerics.workspace = true
 
 [build-dependencies]
+# Utility: so that it also starts on a PC without the Visual C++ runtime.
+static_vcruntime = "3.0"
 winresource = "0.1"

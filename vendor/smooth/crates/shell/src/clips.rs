@@ -265,7 +265,7 @@ impl App {
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more.
-        self.close(false);
+        self.turn_away();
         self.keep(k.clone());
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
@@ -318,7 +318,7 @@ impl App {
         }
         // The old one makes room.
         if self.panel() == Some(&What::Shot) {
-            self.close(false);
+            self.turn_away();
         }
         let away = !self.motion.flight().is_zero();
         let until = now + Duration::from_secs(self.st.cfg.alerts.seconds as u64) + self.motion.flight();
@@ -369,7 +369,7 @@ impl App {
         if self.st.shot.take().is_some() {
             self.stop_flight();
             if self.panel() == Some(&What::Shot) {
-                self.close(false);
+                self.turn_away();
             }
             self.dirty |= topic::PILL | topic::NOTES;
             self.thin_out();
@@ -381,7 +381,7 @@ impl App {
     }
     pub fn draw_on(&mut self, path: String) {
         self.expect();
-        self.close(false);
+        self.turn_away();
         self.drop_shot();
         util::thread("edit", move || {
             apps::draw_on(&path);
@@ -457,7 +457,7 @@ impl App {
         });
         let Ok(bgra) = drawn else { return };
         win::capture(None);
-        self.close(false);
+        self.turn_away();
         self.taking = Some(Taking { id: u64::MAX, look: Bitmap::new(px, px, bgra), size: (side, side), face: None, at: self.pointer(), app: Some((n, id)), when: Instant::now(), speed: 0.0, lean: 0.0 });
         self.aside();
         self.hang();

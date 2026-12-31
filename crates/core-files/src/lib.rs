@@ -167,7 +167,7 @@ pub fn scan_shallow(
         let Ok(meta) = item.metadata() else {
             continue;
         };
-        if is_reparse_point(&meta) {
+        if is_passed_by(&meta) {
             continue;
         }
         let is_dir = meta.is_dir();
@@ -216,7 +216,7 @@ pub fn scan_tree(
             skipped += 1;
             continue;
         };
-        if is_reparse_point(&meta) {
+        if is_passed_by(&meta) {
             skipped += 1;
             continue;
         }
@@ -407,7 +407,7 @@ fn walk_subtree(
             *skipped += 1;
             continue;
         };
-        if is_reparse_point(&meta) {
+        if is_passed_by(&meta) {
             *skipped += 1;
             continue;
         }
@@ -460,19 +460,31 @@ fn walk_subtree(
     tree.insert(path.to_path_buf(), children);
 }
 
-/// True for junctions, symlinks and other reparse points.
-pub(crate) fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = meta;
-        false
-    }
+/// Whether a scan passes this by: symlinks and junctions, which would count
+/// things twice, and files that are only in the cloud, which take no room here
+/// and would be downloaded by whoever reads them.
+///
+/// Folders and files of OneDrive carry the mark of a link, too, but lead
+/// nowhere else (std looks at the kind of the mark), so they count.
+pub(crate) fn is_passed_by(meta: &std::fs::Metadata) -> bool {
+    meta.file_type().is_symlink() || !meta.is_dir() && only_in_the_cloud(attributes(meta))
+}
+
+#[cfg(windows)]
+fn attributes(meta: &std::fs::Metadata) -> u32 {
+    std::os::windows::fs::MetadataExt::file_attributes(meta)
+}
+
+#[cfg(not(windows))]
+fn attributes(_meta: &std::fs::Metadata) -> u32 {
+    0
+}
+
+fn only_in_the_cloud(attributes: u32) -> bool {
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
 pub(crate) fn unix_ms(time: std::time::SystemTime) -> Option<i64> {

@@ -1,8 +1,9 @@
 import { create } from 'zustand';
+import { isHere } from '../components/app-shell/routes';
 import { invoke } from '../lib/bridge';
 import { cachedInvoke, invalidate } from '../lib/cache';
 import type { DiskInfo } from '../types/metrics';
-import type { CleanPlan, CleanTarget, DebloatItem, StartupEntry } from '../types/maintenance';
+import type { CleanTarget, DebloatItem, StartupEntry } from '../types/maintenance';
 import type { UpdateStatus } from '../types/update';
 
 export interface PowerPlan {
@@ -54,12 +55,8 @@ async function settle<T>(promise: Promise<T>): Promise<T | null> {
 }
 
 async function measureJunk(): Promise<JunkEstimate[]> {
-  const plans = await Promise.all(JUNK_TARGETS.map((target) => settle(invoke<CleanPlan>('clean_plan', { target }))));
-  return plans.flatMap((plan, index) => {
-    const target = JUNK_TARGETS[index];
-    if (!target) return [];
-    return [{ target, bytes: plan?.totalBytes ?? 0, files: plan?.files.length ?? 0 }];
-  });
+  const found = await settle(invoke<{ bytes: number; files: number }[]>('clean_measure', { targets: JUNK_TARGETS }));
+  return JUNK_TARGETS.map((target, index) => ({ target, bytes: found?.[index]?.bytes ?? 0, files: found?.[index]?.files ?? 0 }));
 }
 
 /**
@@ -87,9 +84,9 @@ export const useInsights = create<InsightsState>((set, get) => ({
       get()[key] === before[key] ? (loaded ?? before[key]) : get()[key];
     const [disks, startup, applied, catalog, update, powerPlans, effects] = await Promise.all([
       settle(invoke<DiskInfo[]>('list_disks')),
-      settle(invoke<StartupEntry[]>('startup_list')),
-      settle(invoke<string[]>('debloat_applied')),
-      settle(invoke<DebloatItem[]>('debloat_list')),
+      isHere('startup') ? settle(invoke<StartupEntry[]>('startup_list')) : null,
+      isHere('debloat') ? settle(invoke<string[]>('debloat_applied')) : null,
+      isHere('debloat') ? settle(invoke<DebloatItem[]>('debloat_list')) : null,
       settle(invoke<UpdateStatus>('updater_status')),
       settle(invoke<PowerPlan[]>('power_plans_list')),
       settle(invoke<{ mode: number }>('visual_effects_get')),

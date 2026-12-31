@@ -117,9 +117,15 @@ pub struct Glass {
     lifted: Cell<f32>,
     shaded: Cell<(Sides, f32)>,
     bared: Cell<bool>,
+    /// Utility: a colour that lets nothing through lies over what is behind, from then on.
+    covered: Cell<bool>,
+    covers_at: Cell<Option<Instant>>,
     fade_until: Cell<Option<Instant>>,
+    /// Utility: when the last movement is over for certain, and its end is said once more.
+    rests_at: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
+    frosted: Cell<bool>,
     /// Utility: a colour laid over what is behind, below the tint. Only glass that was ever given one has it.
     washed: RefCell<Option<Wash>>,
 }
@@ -210,8 +216,12 @@ impl Glass {
             lifted: Cell::new(0.0),
             shaded: Cell::new(((None, None), 0.0)),
             bared: Cell::new(false),
+            covered: Cell::new(false),
+            covers_at: Cell::new(None),
             fade_until: Cell::new(None),
+            rests_at: Cell::new(None),
             frost: RefCell::new(None),
+            frosted: Cell::new(false),
             washed: RefCell::new(None),
         })
     }
@@ -248,12 +258,31 @@ impl Glass {
         // Leaving, it keeps its colour and only fades.
         let to = if colour.a <= 0.0 { w.now.0.alpha(0.0) } else { colour };
         w.now = (colour, own);
+        // Behind a colour that lets nothing through nobody sees the blur, and Windows would make it all the same.
+        if to.a >= 0.999 {
+            if !self.covered.get() {
+                self.covers_at.set(Some(Instant::now() + time + Duration::from_millis(60)));
+            }
+        } else {
+            self.covers_at.set(None);
+            self.covered.set(false);
+            self.see_behind()?;
+        }
         let a = c.CreateColorKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, ui_color(to))?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         w.brush.StartAnimation(h!("Color"), &a)?;
         fade(&self.rim, None, own, time, Duration::ZERO)?;
         fade(&self.tint, None, own, time, Duration::ZERO)
+    }
+    /// Show what is behind, blurred, or not: not on glass that is bare, nor under a colour that hides it.
+    fn see_behind(&self) -> Result<()> {
+        let on = !self.bared.get() && !self.covered.get();
+        self.backdrop.SetIsVisible(on)?;
+        if let Some(f) = &*self.frost.borrow() {
+            f.SetIsVisible(on && self.frosted.get())?;
+        }
+        Ok(())
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
@@ -288,8 +317,9 @@ impl Glass {
                 brush.SetSourceParameter(h!("below"), &c.CreateBackdropBrush()?)?;
                 f.SetBrush(&brush)?;
             }
-            f.SetIsVisible(live)?;
+            self.frosted.set(live);
         }
+        self.see_behind()?;
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
         if let Backdrop::Wallpaper(_) = s.backdrop {
@@ -355,9 +385,10 @@ impl Glass {
         if self.bared.replace(on) == on {
             return Ok(());
         }
-        for v in [&self.backdrop, &self.tint, &self.shadow] {
+        for v in [&self.tint, &self.shadow] {
             v.SetIsVisible(!on)?;
         }
+        self.see_behind()?;
         self.rim.SetIsVisible(!on)
     }
     pub fn is_bare(&self) -> bool {
@@ -401,6 +432,8 @@ impl Glass {
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
+        let last = vals.iter().filter_map(|a| a.rests_at()).max().filter(|t| *t > now);
+        self.rests_at.set(last.map(|t| t + Duration::from_millis(80)));
         Ok(())
     }
     /// Where it is on screen right now.
@@ -580,10 +613,23 @@ impl Glass {
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
-        match self.fade_until.get() {
-            Some(t) if now >= t => self.hide().map(|_| None),
-            other => Ok(other),
+        if self.covers_at.get().is_some_and(|t| now >= t) {
+            self.covers_at.set(None);
+            self.covered.set(true);
+            self.see_behind()?;
         }
+        // Utility: on some laptops a panel fell back to the height of the bar when its movement was over.
+        if self.rests_at.get().is_some_and(|t| now >= t) {
+            self.rests_at.set(None);
+            for (n, a) in NAMES.iter().zip(self.values.borrow().iter()) {
+                put(&self.props, n, a.target())?;
+            }
+        }
+        let fades = match self.fade_until.get() {
+            Some(t) if now >= t => self.hide().map(|_| None)?,
+            other => other,
+        };
+        Ok(fades.into_iter().chain(self.covers_at.get()).chain(self.rests_at.get()).min())
     }
 }
 
@@ -599,6 +645,9 @@ pub fn drive(c: &Compositor, props: &CompositionPropertySet, name: &HSTRING, a: 
             x.SetInitialValue(&single(from)?)?;
             x.SetInitialVelocity(v)?;
             x.SetFinalValue(&single(target)?)?;
+            // Utility: what is written down there is where it ends. It was where it came from, and whenever Windows let go
+            // of the movement, that was what came back.
+            props.InsertScalar(name, target)?;
             props.StartAnimation(name, &x)
         }
         _ => {
@@ -737,6 +786,33 @@ mod tests {
         glass.show().unwrap();
         glass.stow(home, Duration::ZERO).unwrap();
         assert!(!glass.leaving() && !glass.visible());
+    }
+    /// Whatever Windows does with a movement, what is written down is where it ends, and it is said again afterwards.
+    #[test]
+    fn a_shape_is_written_down_before_it_moves() {
+        let options = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        crate::gfx::com_stays();
+        let _queue = unsafe { CreateDispatcherQueueController(options) }.unwrap();
+        let gfx = Gfx::new().unwrap();
+        let glass = Glass::new(&gfx, (800.0, 600.0)).unwrap();
+        glass.set_anchor(0.5, 1.0).unwrap();
+        let shape = |w: f32, h: f32| Shape { rect: rect(100.0, 590.0 - h, w, h), radius: 12.0 };
+        let written = || {
+            let mut v = 0.0;
+            glass.props.TryGetScalar(h!("h"), &mut v).unwrap();
+            v
+        };
+        glass.move_to(shape(200.0, 44.0), None).unwrap();
+        assert_eq!((written(), glass.tick(Instant::now()).unwrap()), (44.0, None));
+        let spring = Some(Spring { omega: 15.0, zeta: 0.78 });
+        glass.move_to(shape(360.0, 500.0), spring).unwrap();
+        assert_eq!(written(), 500.0);
+        let end = glass.tick(Instant::now()).unwrap().expect("to be looked at once more");
+        // A second change on the way counts from then on.
+        glass.move_to(shape(360.0, 540.0), spring).unwrap();
+        assert!(written() == 540.0 && glass.tick(Instant::now()).unwrap().unwrap() >= end);
+        assert_eq!(glass.tick(end + Duration::from_secs(1)).unwrap(), None);
+        assert_eq!(glass.target().rect.h, 540.0);
     }
     #[test]
     fn a_panel_ends_on_the_button_it_came_from() {

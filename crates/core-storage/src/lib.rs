@@ -39,6 +39,22 @@ pub struct TelemetryStore {
     conn: Connection,
 }
 
+fn insert(conn: &Connection, sample: &MetricSample) -> Result<(), StorageError> {
+    conn.execute(
+        "INSERT OR IGNORE INTO samples (t_ms, cpu_percent, ram_percent, gpu_percent, rx_bytes, tx_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            sample.t_ms,
+            sample.cpu_percent,
+            sample.ram_percent,
+            sample.gpu_percent,
+            sample.rx_bytes_per_sec as i64,
+            sample.tx_bytes_per_sec as i64
+        ],
+    )?;
+    Ok(())
+}
+
 impl TelemetryStore {
     /// Opens (or creates) the database at `path` and runs migrations.
     pub fn open(path: &Path) -> Result<Self, StorageError> {
@@ -56,6 +72,8 @@ impl TelemetryStore {
 
     fn from_connection(conn: Connection) -> Result<Self, StorageError> {
         conn.pragma_update(None, "journal_mode", "WAL")?;
+        // With a write-ahead log a power cut can cost the last minutes, never the file.
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "busy_timeout", 5000)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS samples (
@@ -84,18 +102,20 @@ impl TelemetryStore {
 
     /// Inserts a raw sample (ignores duplicates by timestamp).
     pub fn record(&mut self, sample: &MetricSample) -> Result<(), StorageError> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO samples (t_ms, cpu_percent, ram_percent, gpu_percent, rx_bytes, tx_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                sample.t_ms,
-                sample.cpu_percent,
-                sample.ram_percent,
-                sample.gpu_percent,
-                sample.rx_bytes_per_sec as i64,
-                sample.tx_bytes_per_sec as i64
-            ],
-        )?;
+        insert(&self.conn, sample)
+    }
+
+    /// Stores several samples with one write to the disk.
+    pub fn record_all(&mut self, samples: &[MetricSample]) -> Result<(), StorageError> {
+        if samples.is_empty() {
+            return Ok(());
+        }
+        // Undone by itself when anything in it fails.
+        let all = self.conn.transaction()?;
+        for sample in samples {
+            insert(&all, sample)?;
+        }
+        all.commit()?;
         Ok(())
     }
 
@@ -193,6 +213,18 @@ mod tests {
         store.record(&sample(now - 1000, 25.0)).unwrap();
         store.record(&sample(now, 50.0)).unwrap();
         let history = store.history(HistoryRange::OneHour, now).unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[1].cpu_percent, 50.0);
+    }
+
+    #[test]
+    fn several_samples_go_in_together() {
+        let mut store = TelemetryStore::open_in_memory().unwrap();
+        store.record_all(&[]).unwrap();
+        store
+            .record_all(&[sample(1_000, 25.0), sample(2_000, 50.0), sample(2_000, 9.0)])
+            .unwrap();
+        let history = store.history(HistoryRange::OneHour, 3_000).unwrap();
         assert_eq!(history.len(), 2);
         assert_eq!(history[1].cpu_percent, 50.0);
     }

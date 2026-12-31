@@ -77,6 +77,7 @@ pub async fn scan_directory(
     let root = PathBuf::from(&path);
     let progress_path = path.clone();
 
+    let stopped = cancel.clone();
     let (result, tree) = tauri::async_runtime::spawn_blocking(move || {
         let mut last_emit = Instant::now() - Duration::from_millis(500);
         let mut progress = |sample: ScanProgress| {
@@ -99,7 +100,10 @@ pub async fn scan_directory(
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
 
-    *state.tree.lock().unwrap() = Some(tree);
+    // Whoever has left the page meanwhile has let go of it already.
+    if !stopped.load(Ordering::SeqCst) {
+        *state.tree.lock().unwrap() = Some(tree);
+    }
     Ok(result)
 }
 
@@ -109,6 +113,19 @@ pub async fn scan_directory(
 pub fn scan_children(state: State<'_, ScanState>, path: String) -> Option<Vec<ScannedEntry>> {
     let guard = state.tree.lock().unwrap();
     guard.as_ref()?.children(std::path::Path::new(&path))
+}
+
+/// Lets go of the last scan. The tree of a full drive takes some 100 MB.
+pub fn forget_scan(app: &AppHandle) {
+    let tree = app.state::<ScanState>().tree.lock().unwrap().take();
+    // Freeing half a million names takes a moment.
+    std::thread::spawn(move || drop(tree));
+}
+
+/// The page with the scan is left.
+#[tauri::command]
+pub async fn scan_forget(app: AppHandle) {
+    forget_scan(&app);
 }
 
 /// Requests cancellation of the running scan.
@@ -147,8 +164,7 @@ pub async fn delete_to_bin(app: AppHandle, path: String) -> Result<(), String> {
 }
 
 fn explorer_exe() -> PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    PathBuf::from(root).join("explorer.exe")
+    core_system::os::windows_tool("explorer")
 }
 
 fn safe_user_arg(path: &std::path::Path) -> Result<String, String> {
@@ -172,6 +188,10 @@ pub fn reveal_path(path: String) -> Result<(), String> {
     let target = PathBuf::from(&path);
     if !target.exists() {
         return Err("That path no longer exists.".to_owned());
+    }
+    #[cfg(windows)]
+    if core_model::STORE && target.is_dir() {
+        return core_system::package::open_outside(&path, "");
     }
     let arg = safe_user_arg(&target)?;
     let explorer = explorer_exe();

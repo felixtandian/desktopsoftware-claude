@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '../../lib/bridge';
 import { useSystemDark } from '../../lib/appearance';
+import { dropPicture, pictureUrl } from '../../lib/pictures';
 import type { WidgetOptions } from '../../types/widgets';
 import { useWallpaper } from './useWallpaper';
 
@@ -20,18 +21,32 @@ type Rgba = [number, number, number, number];
 
 export interface Rendering {
   layers: Record<string, Layer> & { palette: Record<'accent' | 'text' | 'dim' | 'rim' | 'top' | 'bottom', Rgba> };
-  /** Data URLs by file name. */
+  /** Addresses by file name. */
   images: Record<string, string>;
 }
 
 const cache = new Map<string, Promise<Rendering>>();
+/** So many looks are kept, to go back to at once. No page shows more than two. */
+const LOOKS = 4;
+
+async function painted(dark: boolean, accent: string, clock: WidgetOptions['clock']): Promise<Rendering> {
+  const { layers, images } = await invoke<Rendering>('widgets_render', { dark, accent, clock });
+  return { layers, images: Object.fromEntries(Object.entries(images).map(([name, image]) => [name, pictureUrl(image)])) };
+}
+
+function forget(key: string) {
+  const old = cache.get(key);
+  cache.delete(key);
+  void old?.then(({ images }) => Object.values(images).forEach(dropPicture)).catch(() => undefined);
+}
 
 function render(dark: boolean, accent: string, clock: WidgetOptions['clock']): Promise<Rendering> {
   const key = `${dark} ${accent} ${clock}`;
   let drawn = cache.get(key);
   if (!drawn) {
-    drawn = invoke<Rendering>('widgets_render', { dark, accent, clock });
+    drawn = painted(dark, accent, clock);
     cache.set(key, drawn);
+    [...cache.keys()].slice(0, -LOOKS).forEach(forget);
     drawn.catch(() => cache.delete(key));
   }
   return drawn;

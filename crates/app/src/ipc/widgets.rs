@@ -145,7 +145,7 @@ pub fn take_over(app: &AppHandle, first: bool) {
                 Err(error) => record(&app, operation, detail, &Err(error.to_string())),
             }
         }
-        if std::env::args().any(|arg| arg == core_system::autostart::AUTOSTART_ARG) {
+        if core_system::autostart::by_windows() {
             let detail = "Started the widgets after signing in";
             match desktop.come_up() {
                 Ok(false) => {}
@@ -155,6 +155,14 @@ pub fn take_over(app: &AppHandle, first: bool) {
             return;
         }
         if !first {
+            return;
+        }
+        // The Store wants people to be asked first; the page does that.
+        if core_model::STORE {
+            if desktop.is_first() {
+                state.introduce.store(true, Ordering::SeqCst);
+                let _ = app.emit(ON_EVENT, ());
+            }
             return;
         }
         let detail = "Turned the widgets on, as in every new installation";
@@ -170,7 +178,8 @@ pub fn take_over(app: &AppHandle, first: bool) {
     });
 }
 
-/// True once, after the first start has turned the widgets on.
+/// True once, after the first start has turned the widgets on. In the edition
+/// of the Microsoft Store: at the first start, to ask whether to do that.
 #[tauri::command]
 pub fn widgets_introduce(state: tauri::State<'_, WidgetState>) -> bool {
     state.introduce.swap(false, Ordering::SeqCst)

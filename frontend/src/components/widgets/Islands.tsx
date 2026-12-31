@@ -1,10 +1,12 @@
 import { ArrowLeft, ArrowRight, Lock } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ReactNode } from 'react';
+import { HIGHLIGHTS } from '../../data/highlights';
 import { springSoft } from '../../lib/motion';
 import { useWidgetsStore } from '../../stores/widgetsStore';
 import type { WidgetOptions } from '../../types/widgets';
 import { Button, IconButton } from '../ui/Button';
+import { NewSpot } from '../ui/NewMark';
 import { Switch } from '../ui/Switch';
 import { BAR_PARTS, ISLANDS, islandInfo, isShown } from './catalog';
 import { cn } from '../../lib/cn';
@@ -15,14 +17,19 @@ import { Note } from './WidgetsFrame';
 
 function Item({ id, on, children }: { id: string; on: boolean; children: ReactNode }) {
   const { icon: Icon, label, hint } = islandInfo(id);
+  const fresh = HIGHLIGHTS.find((item) => item.view === 'widgetBar' && item.id === id)?.id;
   return (
-    <motion.li layout transition={springSoft} className="flex items-center gap-3 border-b border-[var(--border)] py-2">
-      <Icon size={17} className={on ? 'shrink-0 text-accent' : 'shrink-0 text-faint'} aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className={on ? 'text-[13px] font-medium text-text' : 'text-[13px] font-medium text-muted'}>{label}</p>
-        <p className="truncate text-[11.5px] text-muted" title={hint}>{hint}</p>
-      </div>
-      {children}
+    <motion.li layout transition={springSoft} className="border-b border-[var(--border)]">
+      <NewSpot id={fresh}>
+        <div className="flex items-center gap-3 py-2">
+          <Icon size={17} className={on ? 'shrink-0 text-accent' : 'shrink-0 text-faint'} aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className={on ? 'text-[13px] font-medium text-text' : 'text-[13px] font-medium text-muted'}>{label}</p>
+            <p className="truncate text-[11.5px] text-muted" title={hint}>{hint}</p>
+          </div>
+          {children}
+        </div>
+      </NewSpot>
     </motion.li>
   );
 }

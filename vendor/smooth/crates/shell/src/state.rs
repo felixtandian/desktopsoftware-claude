@@ -67,6 +67,8 @@ pub enum Quick {
     Tray,
     Wifi,
     Bluetooth,
+    /// Utility: what a second screen shows.
+    Displays,
     Sound,
     Power,
 }
@@ -310,6 +312,10 @@ pub enum Act {
     Wifi(bool),
     RefreshWifi,
     Bluetooth(bool),
+    /// Utility: connect a paired device, or let it go.
+    Device(u128, bool),
+    /// Utility: what the connected screens show.
+    Display(os::displays::Show),
     Connect(String, bool),
     Disconnect,
     Output(String),
@@ -407,8 +413,6 @@ pub enum Stage {
     Rest,
     Looking,
     Fetching(f32),
-    /// In place; this copy is about to end.
-    Ready,
     Failed(String),
 }
 impl Update {
@@ -417,7 +421,7 @@ impl Update {
         self.release.as_ref().filter(|r| r.version > Version::own())
     }
     pub fn busy(&self) -> bool {
-        matches!(self.stage, Stage::Fetching(_) | Stage::Ready)
+        matches!(self.stage, Stage::Fetching(_))
     }
 }
 
@@ -493,6 +497,10 @@ pub struct State {
     pub sound: os::audio::Sound,
     pub mixer: bool,
     pub net: os::net::Net,
+    /// Utility: what the screens show, and how many are connected.
+    pub displays: (Option<os::displays::Show>, usize),
+    /// Utility: how much higher the pill is while it says something long.
+    pub said_more: f32,
     /// Utility: wireless devices and their batteries, and the one that is being named.
     pub devices: Vec<os::batteries::Device>,
     /// Utility: what is downloading, and the one of several that is looked at.
@@ -518,6 +526,8 @@ pub struct State {
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    /// Utility: how busy the graphics cards were.
+    pub graphics: smooth_core::gpu::Past,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
     /// Utility: the task manager.
@@ -708,6 +718,8 @@ impl State {
             sound: Default::default(),
             mixer: false,
             net: Default::default(),
+            displays: (None, 1),
+            said_more: 0.0,
             devices: vec![],
             downloads: vec![],
             download_open: None,
@@ -725,6 +737,7 @@ impl State {
             in_use: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            graphics: Default::default(),
             traffic: Default::default(),
             top: vec![],
             tm: Default::default(),
@@ -929,15 +942,27 @@ impl State {
         }
     }
     /// Utility: what the clock opens. The pill and the clock share what there is: the pill has the music, the timer, what was
-    /// kept and what is to be done, the clock has the calendar and the notifications. If one of the two is not there, or would
-    /// have nothing, the other one opens all of it.
+    /// kept and what is to be done, the clock has the calendar and the notifications. Without the clock the pill has all of it.
+    /// Without the pill the clock still opens its own, with a button that leads to the rest.
     pub fn day(&self) -> What {
         let (b, h) = (&self.cfg.bar, &self.cfg.home);
-        let shared = b.show_pill && b.show_clock && (h.media || h.timer || h.stash || h.todo) && (h.calendar || h.notifications);
-        if shared {
+        if b.show_clock && (h.calendar || h.notifications) {
             What::Day
         } else {
             What::Home
+        }
+    }
+    /// Utility: is there anything in the panel of the pill?
+    pub fn has_home(&self) -> bool {
+        let h = &self.cfg.home;
+        h.media || h.timer || h.stash || h.todo || self.day() == What::Home
+    }
+    /// Utility: what the pill opens. If all it would have is behind the clock, that.
+    pub fn home(&self) -> What {
+        if self.has_home() {
+            What::Home
+        } else {
+            What::Day
         }
     }
     /// Utility: is the music button on the bar? It stays for a while after a pause, to go on from there.

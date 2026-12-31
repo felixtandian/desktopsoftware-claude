@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Display';
 import { GlassCard } from '../ui/GlassCard';
 import { Switch } from '../ui/Switch';
+import { STORE } from '../../lib/edition';
 
 /** Overlay settings inside the app: the same controls as the Alt+W panel. */
 export function OverlayPage() {
@@ -41,7 +42,7 @@ export function OverlayPage() {
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
       {fpsBlocked && (
         <div className="xl:col-span-12">
-          <AdminBanner what="Windows only lets administrators count a game’s frames, so FPS shows N/A." rest="Everything else in the overlay works without them." />
+          <AdminBanner what="Windows only lets administrators count a game’s frames, so FPS shows N/A." rest={STORE ? 'It shows here while RivaTuner is running. Everything else in the overlay works without them.' : 'Everything else in the overlay works without them.'} />
         </div>
       )}
       {error && (

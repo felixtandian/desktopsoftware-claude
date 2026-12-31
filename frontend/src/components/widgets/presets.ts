@@ -23,7 +23,7 @@ export const STYLES: Preset[] = [
 export const GLASS_SCOPES: Preset<'none' | 'windows' | 'all'>[] = [
   { id: 'none', label: 'None', hint: 'Other windows stay as they are.', patch: { glassApps: [] } },
   { id: 'windows', label: 'Windows', hint: 'File Explorer, Settings, Notepad and other parts of Windows.', patch: { glassApps: GLASS_APPS.map(({ id }) => id).filter((id) => id !== 'others') } },
-  { id: 'all', label: 'All apps', hint: 'Every app except games.', patch: { glassApps: GLASS_APPS.map(({ id }) => id) } },
+  { id: 'all', label: 'All apps', hint: 'Every app except games. Takes more of the graphics card.', patch: { glassApps: GLASS_APPS.map(({ id }) => id) } },
 ];
 
 /** Where notifications go. Quiet comes first: it wins over the place. */

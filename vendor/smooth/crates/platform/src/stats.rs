@@ -151,6 +151,10 @@ impl Sampler {
         let uptime = unsafe { GetTickCount64() } as i64 / 1000;
         Stats { cpu, uptime, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, adapter, gpus }
     }
+    /// Utility: how much of the graphics cards each process used, by the last `sample`.
+    pub fn graphics(&self) -> HashMap<u32, f32> {
+        self.cards.programs()
+    }
     /// Nobody looks any more: let go of what is held open.
     pub fn rest(&mut self) {
         self.cards.rest();

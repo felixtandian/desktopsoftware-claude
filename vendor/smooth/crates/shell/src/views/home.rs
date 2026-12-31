@@ -83,6 +83,11 @@ pub fn day_draw(ui: &mut Ui) {
     let mut head = a.cut_top(54.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::Home)));
+    // Without the pill this is the way to the music, the timer, what was kept and what is to be done.
+    if !st.cfg.bar.show_pill && st.has_home() {
+        let r = head.cut_right(36.0).center(34.0, 34.0);
+        ui.icon_button(r, g::HOME, tr("Home"), Act::Open(What::Home)).tip = Some(tr("Home").into());
+    }
     if let Some(w) = &st.weather {
         let r = head.cut_right(92.0);
         ui.right(&format!("{} {}", super::bar::sky_glyph(w.sky, w.day), super::bar::degrees(st, w.temp)), r.inset(8.0, 0.0), 17.0, 600, c.text);

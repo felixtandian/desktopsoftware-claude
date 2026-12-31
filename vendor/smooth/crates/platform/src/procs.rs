@@ -3,14 +3,12 @@
 //! Windows tells all of it in one answer, also about processes this program may not open. Only what stays the same for
 //! as long as a process lives is looked up by opening it, once.
 use std::collections::HashMap;
-use std::mem::offset_of;
 use std::sync::Arc;
 use std::time::Instant;
 use windows::core::*;
 use windows::Wdk::System::SystemInformation::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::*;
-use windows::Win32::System::Diagnostics::Debug::*;
 use windows::Win32::System::SystemInformation::*;
 use windows::Win32::System::Threading::*;
 
@@ -38,6 +36,8 @@ pub struct Proc {
     pub memory: u64,
     /// Bytes per second, read and written.
     pub disk: f64,
+    /// Utility: 0–1 of a graphics card. Whoever makes the list fills it in.
+    pub gpu: f32,
     pub suspended: bool,
     /// Windows gives it as little as possible.
     pub efficient: bool,
@@ -85,7 +85,10 @@ struct RawThread {
 }
 // As the system lays them out on 64 bits.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Raw>() == 256 && offset_of!(Raw, pid) == 80 && offset_of!(Raw, read) == 232 && size_of::<RawThread>() == 80 && offset_of!(RawThread, state) == 68);
+const _: () = {
+    use std::mem::offset_of;
+    assert!(size_of::<Raw>() == 256 && offset_of!(Raw, pid) == 80 && offset_of!(Raw, read) == 232 && size_of::<RawThread>() == 80 && offset_of!(RawThread, state) == 68);
+};
 
 const WAITING: u32 = 5;
 const SUSPENDED: u32 = 5;
@@ -319,20 +322,6 @@ pub fn affinity(which: (u32, i64)) -> Option<(usize, usize)> {
 }
 pub fn set_affinity(which: (u32, i64), mask: usize) -> bool {
     mask != 0 && open(which, PROCESS_SET_INFORMATION).is_some_and(|p| unsafe { SetProcessAffinityMask(p.0, mask) }.is_ok())
-}
-/// Write all of its memory into a file, for whoever looks for the reason of a fault. Where it is.
-pub fn dump(which: (u32, i64), file: &str) -> Option<String> {
-    let p = open(which, PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_DUP_HANDLE)?;
-    let stem: String = crate::util::file_stem(file).chars().filter(|c| c.is_alphanumeric() || " ._-".contains(*c)).collect();
-    let path = std::env::temp_dir().join(format!("{stem}-{}.dmp", which.0));
-    let out = std::fs::File::create(&path).ok()?;
-    let kind = MiniDumpWithFullMemory | MiniDumpWithHandleData | MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithFullMemoryInfo;
-    let done = unsafe { MiniDumpWriteDump(p.0, which.0, HANDLE(std::os::windows::io::AsRawHandle::as_raw_handle(&out)), kind, None, None, None) }.is_ok();
-    drop(out);
-    if !done {
-        let _ = std::fs::remove_file(&path);
-    }
-    done.then(|| path.to_string_lossy().into_owned())
 }
 /// Show the window with the properties of a file. It belongs to the thread that asks, so this waits until it is closed.
 pub fn properties(path: &str) -> bool {

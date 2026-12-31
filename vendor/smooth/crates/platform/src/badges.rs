@@ -32,7 +32,7 @@ pub fn start(post: Post<Numbers>) -> Sender<Cmd> {
     crate::util::thread("badges", move || {
         let (mut last, mut looks) = (Numbers::new(), Looks::default());
         loop {
-            match rx.recv_timeout(TURN) {
+            match rx.recv_timeout(crate::util::pace(TURN)) {
                 Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 _ => {}
             }

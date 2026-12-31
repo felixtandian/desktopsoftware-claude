@@ -42,6 +42,7 @@ fn usual(i: Island, tray: usize) -> f32 {
         Island::Apps => 388.0,
         Island::Memory => 134.0,
         Island::Cpu => 135.0,
+        Island::Gpu => 126.0,
         Island::Disk => 134.0,
         Island::Network => 168.0,
         Island::Github => 192.0,
@@ -130,6 +131,51 @@ pub fn hold_middle<K: Copy>(row: &mut [Placed<K>], who: &dyn Fn(K) -> bool, widt
     // A row that is too long for it stays centred as a whole.
     let by = if last - first > to - from { 0.0 } else { by.clamp(from - first, to - last) };
     row.iter_mut().for_each(|p| p.x += by);
+}
+
+/// Utility: what `who` picks out stands in the middle of the screen, what is before it at the left edge, what is after it at
+/// the right one. `false`: there is no room for that, and the row stays as it is.
+pub fn spread<K: Copy>(row: &mut [Placed<K>], who: &dyn Fn(K) -> bool, width: f32, from: f32, to: f32, gap: f32) -> bool {
+    let (Some(p), Some(q)) = (row.iter().position(|p| who(p.kind)), row.iter().rposition(|p| who(p.kind))) else { return false };
+    let long = |all: &[Placed<K>]| all.first().zip(all.last()).map_or(0.0, |(a, b)| b.x + b.w - a.x);
+    let (before, own, after) = (long(&row[..p]), long(&row[p..=q]), long(&row[q + 1..]));
+    let least = if before > 0.0 { from + before + gap } else { from };
+    let most = if after > 0.0 { to - after - gap - own } else { to - own };
+    if least > most {
+        return false;
+    }
+    let end = row.len();
+    for (part, x) in [(0..p, from), (p..q + 1, ((width - own) / 2.0).clamp(least, most)), (q + 1..end, to - after)] {
+        let by = row.get(part.start).map_or(0.0, |f| (x - f.x).round());
+        row[part].iter_mut().for_each(|p| p.x += by);
+    }
+    true
+}
+/// Utility: `grow` for a row that is spread out: whoever is in the way moves aside, and nobody else moves.
+pub fn grow_apart<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
+    let (old, last) = (row[at], (width - margin - w).max(margin));
+    let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
+    let mut out = vec![new];
+    let mut edge = new.x;
+    for p in row[..at].iter().rev() {
+        let x = p.x.min(edge - gap - p.w);
+        if x < margin - 0.5 {
+            break;
+        }
+        out.insert(0, Placed { x, ..*p });
+        edge = x;
+    }
+    let mut edge = new.x + new.w;
+    for p in &row[at + 1..] {
+        let x = p.x.max(edge + gap);
+        if x + p.w > width - margin + 0.5 {
+            break;
+        }
+        out.push(Placed { x, ..*p });
+        edge = x + p.w;
+    }
+    out
 }
 
 /// One island of a row takes a different width and the others make room for it. `hold` says which
@@ -229,7 +275,7 @@ mod tests {
             assert_eq!(bar_fit(&first, 0, centred, 1920.0, &ALONE), 1.0, "what everybody starts with has room");
             let fit = bar_fit(&all, 6, centred, 1920.0, &ALONE);
             assert!((LEAST_FIT..0.95).contains(&fit), "{fit}");
-            assert_eq!(bar_fit(&all, 6, centred, 2720.0, &ALONE), 1.0);
+            assert_eq!(bar_fit(&all, 6, centred, 2900.0, &ALONE), 1.0);
             assert_eq!(bar_fit(&all, 6, centred, 1000.0, &ALONE), LEAST_FIT);
         }
         assert_eq!(side(&[Island::Tray], 0), 0.0, "nothing pinned, nothing there");

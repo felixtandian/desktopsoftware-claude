@@ -37,6 +37,10 @@ impl Wall {
     pub fn new(gfx: &Rc<Gfx>, at: (i32, i32, i32, i32), small: &Rc<Bitmap>) -> Wall {
         Wall { at, gfx: gfx.clone(), small: small.clone(), pictures: Default::default() }
     }
+    /// Utility: the same wallpaper on the same screen, so its pictures need not be made again.
+    pub fn same(&self, other: &Wall) -> bool {
+        self.at == other.at && Rc::ptr_eq(&self.small, &other.small) && !self.pictures.iter().any(|p| p.get().is_some_and(Layer::stale))
+    }
     fn picture(&self, dark: bool) -> Result<&Layer> {
         let slot = &self.pictures[dark as usize];
         if let Some(l) = slot.get() {

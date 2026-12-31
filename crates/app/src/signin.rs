@@ -28,6 +28,9 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Whether the app starts at sign-in, either way.
 pub fn is_enabled() -> bool {
+    if core_model::STORE {
+        return autostart::is_enabled();
+    }
     autostart::is_enabled() || ElevatedStart::current().is_some_and(|start| start.is_registered())
 }
 
@@ -38,6 +41,9 @@ pub fn is_enabled() -> bool {
 pub fn apply(audit: &AuditService, at_sign_in: bool, as_admin: bool) -> Result<(), String> {
     let home = home_dir().ok_or("couldn't find the app's folder")?;
     let exe = home.join("windows-all-in-one-utility.exe");
+    if core_model::STORE {
+        return autostart::set(at_sign_in, &exe);
+    }
     let task = ElevatedStart::current();
     let registered = task.as_ref().is_some_and(ElevatedStart::is_registered);
 
@@ -105,6 +111,9 @@ fn put_back() -> bool {
 /// First thing in `run()`: the uninstaller's clean-up call, and keeping the
 /// protected copy in step with a freshly updated app.
 pub fn before_start() {
+    if core_model::STORE {
+        return;
+    }
     let Some(start) = ElevatedStart::current() else {
         return;
     };
@@ -127,7 +136,7 @@ pub fn before_start() {
 /// After start-up: registers the task if both settings ask for it, and
 /// notices when it was deleted in Task Scheduler. Only when elevated.
 pub fn reconcile(app: &tauri::AppHandle) {
-    if !elevation::is_elevated() {
+    if core_model::STORE || !elevation::is_elevated() {
         return;
     }
     let app = app.clone();

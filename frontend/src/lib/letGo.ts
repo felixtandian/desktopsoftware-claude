@@ -7,8 +7,8 @@ import { WATCHED_EVENT, onBackendEvent } from './events';
 import { placeNow } from './place';
 
 /** How long the window has to be in the tray, and when to look again after a no. */
-export const LET_GO_AFTER_MS = 3 * 60_000;
-export const LOOK_AGAIN_MS = 60_000;
+export const LET_GO_AFTER_MS = 10_000;
+export const LOOK_AGAIN_MS = 20_000;
 
 /**
  * Nothing would be lost without this page: no call, no job, no change waiting
@@ -25,7 +25,7 @@ export function hasNothingToDo(): boolean {
 
 /**
  * In the tray the page is of no use, but it keeps the browser engine and its
- * memory. After a while it asks the shell to close it. The shell opens a new
+ * memory, over 100 MB. After a moment it asks the shell to close it. The shell opens a new
  * one, at the same place, when somebody wants to see the window again.
  */
 export function useLetGo(): void {

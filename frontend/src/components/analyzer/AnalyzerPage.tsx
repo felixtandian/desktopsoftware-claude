@@ -101,11 +101,12 @@ export function AnalyzerPage() {
     };
   }, []);
 
-  // Leaving the page stops the scan: nobody waits for it any more.
+  // Leaving the page stops the scan and lets go of what was found: nobody waits for it any more.
   useEffect(
     () => () => {
       scanId.current += 1;
       stopFileScan();
+      void invoke('scan_forget').catch(() => {});
     },
     [],
   );

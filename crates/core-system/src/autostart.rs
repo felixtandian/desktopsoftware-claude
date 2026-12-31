@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! "Start with Windows" through the per-user Run key. The installer's
-//! finish-page checkbox writes the same value, so both stay in sync.
+//! finish-page checkbox writes the same value, so both stay in sync. The
+//! edition of the Microsoft Store asks Windows instead (`package.rs`).
 
 use std::path::Path;
 
@@ -18,8 +19,17 @@ pub fn command_for(exe: &Path) -> String {
     format!("\"{}\" {AUTOSTART_ARG}", exe.display())
 }
 
+/// Whether Windows has started this process at sign-in.
+pub fn by_windows() -> bool {
+    std::env::args().any(|arg| arg == AUTOSTART_ARG)
+        || core_model::STORE && crate::package::started_at_sign_in()
+}
+
 #[cfg(windows)]
 pub fn is_enabled() -> bool {
+    if core_model::STORE {
+        return crate::package::starts(crate::package::APP) == Some(true);
+    }
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
     RegKey::predef(HKEY_CURRENT_USER)
@@ -30,6 +40,13 @@ pub fn is_enabled() -> bool {
 
 #[cfg(windows)]
 pub fn set(enabled: bool, exe: &Path) -> Result<(), String> {
+    if core_model::STORE {
+        // It is off already where Windows knows nothing of it.
+        if !enabled && !is_enabled() {
+            return Ok(());
+        }
+        return crate::package::set_starts(crate::package::APP, enabled);
+    }
     use winreg::RegKey;
     use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
     let root = RegKey::predef(HKEY_CURRENT_USER);

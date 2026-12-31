@@ -181,6 +181,39 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
     Pixels { w, h, bgra: out }
 }
 
+/// Utility: what the looks at a wallpaper that moves lead to.
+#[derive(Default)]
+struct Looks {
+    /// The windows it is in.
+    who: Vec<isize>,
+    /// What was to be seen the last time.
+    was: Option<Vec<u8>>,
+    n: u32,
+}
+impl Looks {
+    /// Every so many looks its picture is compared, too, which takes some milliseconds.
+    const COMPARE: u32 = 6;
+    /// Has it come, gone or changed? `glance` gives what is to be seen, and `None` while nobody can see it.
+    fn next(&mut self, who: Vec<isize>, glance: impl FnOnce() -> Option<Vec<u8>>) -> bool {
+        if who != self.who {
+            // It has just come, and may still be loading; the next look but one compares.
+            *self = Looks { who, was: None, n: Self::COMPARE - 2 };
+            return true;
+        }
+        self.n += 1;
+        if self.who.is_empty() || self.n < Self::COMPARE {
+            return false;
+        }
+        self.n = 0;
+        let Some(is) = glance() else { return false };
+        let new = self.was.as_ref().is_none_or(|w| crate::livewall::another(w, &is));
+        if new {
+            self.was = Some(is);
+        }
+        new
+    }
+}
+
 /// Reports possible wallpaper changes. Slideshow changes are not broadcast reliably, but Windows writes
 /// them to this registry key. Utility: a wallpaper that moves says nothing at all, so that is looked at now and then, only
 /// while somebody uses the computer.
@@ -196,30 +229,15 @@ pub fn watch(post: Post<()>) {
             return;
         }
         const LOOK: u32 = 5_000;
-        // Every so many looks its picture is compared, too, which takes some milliseconds.
-        const COMPARE: u32 = 6;
-        let (mut who, mut was, mut n) = (crate::livewall::who(), None::<Vec<u8>>, 0);
+        let mut looks = Looks { who: crate::livewall::who(), ..Default::default() };
         loop {
             let told = WaitForSingleObject(e, LOOK);
             if told == WAIT_TIMEOUT {
                 if crate::util::idle_seconds() > 60 {
                     continue;
                 }
-                let now = crate::livewall::who();
-                if now != who {
-                    // It has just come, and may still be loading; the next look but one compares.
-                    (who, was, n) = (now, None, COMPARE - 2);
-                    post(());
-                    continue;
-                }
-                n += 1;
-                if who.is_empty() || n < COMPARE {
-                    continue;
-                }
-                n = 0;
-                let is = crate::livewall::glance().unwrap_or_default();
-                if was.as_ref().is_none_or(|w| crate::livewall::another(w, &is)) {
-                    was = Some(is);
+                let covered = || crate::wins::fullscreen(crate::wins::foreground()).is_some();
+                if looks.next(crate::livewall::who(), || (!covered()).then(|| crate::livewall::glance().unwrap_or_default())) {
                     post(());
                 }
                 continue;
@@ -288,6 +306,20 @@ pub fn choices(max: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_wallpaper_that_moves_is_seen_to_come_change_and_go() {
+        let mut l = Looks::default();
+        let never = || -> Option<Vec<u8>> { panic!("there is nothing to look at") };
+        assert!((0..20).all(|_| !l.next(vec![], never)), "without one nothing is looked at");
+        assert!(l.next(vec![7], never), "it has come");
+        assert!(!l.next(vec![7], never));
+        assert!(l.next(vec![7], || Some(vec![0; 84])), "it may have been loading");
+        let mut six = |v: u8| (0..6).filter(|_| l.next(vec![7], || Some(vec![v; 84]))).count();
+        assert_eq!([six(2), six(90), six(91)], [0, 1, 0], "only another picture counts");
+        assert!((0..12).all(|_| !l.next(vec![7], || None)), "a game lies over it");
+        assert!(l.next(vec![], never), "it has gone, and the picture of Windows is there again");
+        assert!(!l.next(vec![], never));
+    }
     #[test]
     fn the_picture_lies_where_windows_puts_it() {
         let square = (100.0, 100.0);

@@ -47,34 +47,39 @@ pub fn rest(time: Duration, mut tick: impl FnMut(Instant) -> Option<Instant>) {
         }
     }
 }
-/// What Windows shows of a window, if a folder for pictures is set in `SMOOTH_PICTURES`. `part`: of the window, in pixels.
-pub fn picture(window: isize, part: (i32, i32, i32, i32), name: &str) {
-    let Some(folder) = std::env::var_os("SMOOTH_PICTURES") else { return };
-    let (x, y, w, h) = part;
+/// What Windows shows of a window: width, height and BGRA.
+pub fn shown(window: isize) -> (i32, i32, Vec<u8>) {
     unsafe {
         let mut all = windows::Win32::Foundation::RECT::default();
         let _ = GetWindowRect(hwnd(window), &mut all);
-        let (aw, ah) = (all.right - all.left, all.bottom - all.top);
+        let (w, h) = (all.right - all.left, all.bottom - all.top);
         let screen = GetDC(Some(hwnd(window)));
         let dc = CreateCompatibleDC(Some(screen));
-        let b = CreateCompatibleBitmap(screen, aw, ah);
+        let b = CreateCompatibleBitmap(screen, w, h);
         let old = SelectObject(dc, b.into());
         let _ = PrintWindow(hwnd(window), dc, 2);
-        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: aw, biHeight: -ah, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
-        let mut all = vec![0u8; (aw * ah * 4) as usize];
-        GetDIBits(dc, b, 0, ah as u32, Some(all.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        GetDIBits(dc, b, 0, h as u32, Some(bgra.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
         SelectObject(dc, old);
         let _ = DeleteObject(b.into());
         let _ = DeleteDC(dc);
         ReleaseDC(Some(hwnd(window)), screen);
-        let mut bgra = Vec::with_capacity((w * h * 4) as usize);
-        for row in y..y + h {
-            let at = ((row * aw + x) * 4) as usize;
-            bgra.extend_from_slice(&all[at..at + (w * 4) as usize]);
-        }
-        bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
-        let _ = smooth_platform::image::save_png(&std::path::Path::new(&folder).join(format!("{name}.png")), &smooth_platform::image::Pixels { w: w as u32, h: h as u32, bgra });
+        (w, h, bgra)
     }
+}
+/// What Windows shows of a window, if a folder for pictures is set in `SMOOTH_PICTURES`. `part`: of the window, in pixels.
+pub fn picture(window: isize, part: (i32, i32, i32, i32), name: &str) {
+    let Some(folder) = std::env::var_os("SMOOTH_PICTURES") else { return };
+    let (x, y, w, h) = part;
+    let (aw, _, all) = shown(window);
+    let mut bgra = Vec::with_capacity((w * h * 4) as usize);
+    for row in y..y + h {
+        let at = ((row * aw + x) * 4) as usize;
+        bgra.extend_from_slice(&all[at..at + (w * 4) as usize]);
+    }
+    bgra.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p[3] = 255);
+    let _ = smooth_platform::image::save_png(&std::path::Path::new(&folder).join(format!("{name}.png")), &smooth_platform::image::Pixels { w: w as u32, h: h as u32, bgra });
 }
 pub fn screen() -> util::Monitor {
     util::monitors().remove(0)

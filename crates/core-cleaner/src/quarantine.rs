@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Reversible deletion: files are moved into a quarantine directory with a
-//! manifest (original path, size, SHA-256, timestamps) instead of being
+//! manifest (original path, size, timestamps) instead of being
 //! unlinked, so every clean can be undone for the retention period.
 
 use std::path::{Path, PathBuf};
@@ -56,11 +56,12 @@ impl Quarantine {
         std::fs::create_dir_all(&files)?;
         std::fs::create_dir_all(&manifests)?;
 
-        let digest = sha256_file(source)?;
         let size = meta.len();
-        // One clean has one time, and files with the same content are common.
+        // One clean has one time; the path tells its files apart. Not what is in
+        // them: reading gigabytes for a name is what made cleaning slow.
+        let name = short_hash(&source.to_string_lossy());
         let id = (0u32..)
-            .map(|index| format!("{now_ms}-{}-{index}", &digest[..12]))
+            .map(|index| format!("{now_ms}-{name}-{index}"))
             .find(|id| {
                 !self.manifest_path(id).exists() && !files.join(format!("{id}.bin")).exists()
             })
@@ -74,7 +75,8 @@ impl Quarantine {
             size_bytes: size,
             quarantined_at_ms: now_ms,
             expires_at_ms: now_ms + RETENTION_DAYS * DAY_MS,
-            sha256: digest,
+            // Older versions wrote one and cannot read a note without it.
+            sha256: String::new(),
         };
         let manifest = Manifest {
             entry: entry.clone(),
@@ -95,7 +97,7 @@ impl Quarantine {
     /// of that name again, both stay: the entry says where the old one went.
     pub fn restore(&self, id: &str) -> Result<QuarantineEntry, QuarantineError> {
         let mut manifest = self.read_manifest(id)?;
-        let stored = self.root.join("files").join(&manifest.stored_name);
+        let stored = self.stored(&manifest)?;
         let original = free_path(PathBuf::from(&manifest.entry.original_path));
         if let Some(parent) = original.parent() {
             std::fs::create_dir_all(parent)?;
@@ -157,7 +159,7 @@ impl Quarantine {
     /// Permanently deletes one entry. Returns it for the audit trail.
     pub fn delete_entry(&self, id: &str) -> Result<QuarantineEntry, QuarantineError> {
         let manifest = self.read_manifest(id)?;
-        match std::fs::remove_file(self.root.join("files").join(&manifest.stored_name)) {
+        match std::fs::remove_file(self.stored(&manifest)?) {
             // It stays listed while it takes up space.
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
@@ -182,6 +184,25 @@ impl Quarantine {
             && id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    }
+
+    /// Where the file of a note lies. The note could have been changed by any
+    /// program of the user, and this one may run as administrator: only a plain
+    /// name in our own folder counts.
+    fn stored(&self, manifest: &Manifest) -> Result<PathBuf, QuarantineError> {
+        let name = Path::new(&manifest.stored_name);
+        let mut parts = name.components();
+        let plain = matches!(parts.next(), Some(std::path::Component::Normal(_)))
+            && parts.next().is_none()
+            && !manifest.stored_name.contains(':');
+        if !plain {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the note doesn't name a file in quarantine",
+            )
+            .into());
+        }
+        Ok(self.root.join("files").join(name))
     }
 
     fn manifest_path(&self, id: &str) -> PathBuf {
@@ -234,23 +255,13 @@ fn free_path(path: PathBuf) -> PathBuf {
         .expect("there are fewer files than numbers")
 }
 
-fn sha256_file(path: &Path) -> Result<String, QuarantineError> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher
-        .finalize()
+/// Twelve letters that differ from one path to the next.
+fn short_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
         .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]
@@ -265,6 +276,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Any program of the user can write a note, and this one may run as administrator.
+    #[test]
+    fn a_note_cannot_reach_outside_the_quarantine() {
+        let dir = scratch("outside");
+        let precious = dir.join("precious.txt");
+        std::fs::write(&precious, b"keep me").unwrap();
+        let source = dir.join("victim.tmp");
+        std::fs::write(&source, b"hello").unwrap();
+        let quarantine = Quarantine::new(dir.join("q"));
+        let entry = quarantine.stash(&source, 1_000).unwrap();
+        let note = quarantine.manifest_path(&entry.id);
+        let real = std::fs::read_to_string(&note).unwrap();
+        for name in [
+            precious.to_string_lossy().replace('\\', "/"),
+            "../../precious.txt".to_owned(),
+            "C:precious.txt".to_owned(),
+            String::new(),
+        ] {
+            let stored = format!("{}.bin", entry.id);
+            std::fs::write(&note, real.replace(&stored, &name)).unwrap();
+            assert!(quarantine.delete_entry(&entry.id).is_err(), "{name}");
+            assert!(quarantine.restore(&entry.id).is_err(), "{name}");
+        }
+        assert_eq!(std::fs::read(&precious).unwrap(), b"keep me");
+        std::fs::write(&note, real).unwrap();
+        assert!(quarantine.delete_entry(&entry.id).is_ok());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

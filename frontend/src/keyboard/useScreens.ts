@@ -4,7 +4,7 @@ import { onBackendEvent } from '../lib/events';
 import { KEYBOARD_SCREENS_EVENT } from './types';
 
 /** Asks the shell, and again whenever monitors or the taskbar change. */
-export function useScreenAnswer<T>(command: 'keyboard_monitors' | 'overlay_screen', refresh?: unknown): T | null {
+export function useScreenAnswer<T>(command: 'keyboard_monitors', refresh?: unknown): T | null {
   const [answer, setAnswer] = useState<T | null>(null);
   useEffect(() => {
     let unlisten: (() => void) | undefined;

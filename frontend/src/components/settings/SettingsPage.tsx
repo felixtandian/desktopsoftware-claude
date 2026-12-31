@@ -1,6 +1,6 @@
 import { Eye, RotateCcw, Save, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { BackdropKind, ColorMode, GlassIntensity, MotionLevel, ThemeName } from '../../types/models';
+import type { BackdropKind, ColorMode, GlassIntensity, MotionLevel, ReadyInfo, ThemeName } from '../../types/models';
 import { saveSettings, useSettingsStore } from '../../stores/settingsStore';
 import { useChanges } from '../../stores/changesStore';
 import { invoke } from '../../lib/bridge';
@@ -12,7 +12,10 @@ import { version as appVersion } from '../../../package.json';
 import { Button } from '../ui/Button';
 import { Switch } from '../common/Switch';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { useHighlights } from '../../stores/highlights';
+import { NewSpot } from '../ui/NewMark';
 import { Credits } from './Credits';
+import { APP_NAME, STORE } from '../../lib/edition';
 
 const THEMES: { id: ThemeName; label: string }[] = [
   { id: 'midnight', label: 'Neon mint' },
@@ -102,14 +105,33 @@ function Row({ title, description, children }: { title: string; description?: st
   );
 }
 
+/** After an update: which buttons and options are new. */
+function HighlightRow() {
+  const { on, setOn, again } = useHighlights();
+  return (
+    <NewSpot id="highlightNew">
+      <Row title="Highlight new options" description="After an update, sections, pages and options that are new glow until you have seen them">
+        <span className="flex items-center gap-2">
+          <Button size="sm" variant="ghost" onClick={again}>Show again</Button>
+          <Switch checked={on} label="Highlight new options" onChange={() => setOn(!on)} />
+        </span>
+      </Row>
+    </NewSpot>
+  );
+}
+
 export function SettingsPage() {
   const settings = useSettingsStore((s) => s.settings);
   const update = useSettingsStore((s) => s.update);
   const stage = useChanges((s) => s.stage);
   const changes = useChanges((s) => s.changes);
   const [elevated, setElevated] = useState<boolean | null>(null);
+  const [mica, setMica] = useState(true);
 
   useEffect(() => {
+    invoke<ReadyInfo>('app_ready')
+      .then((info) => setMica(info.micaAvailable !== false))
+      .catch(() => {});
     invoke<boolean>('app_is_elevated')
       .then(setElevated)
       .catch(() => setElevated(false));
@@ -157,16 +179,17 @@ export function SettingsPage() {
             onChange={(next) => option('Color mode', settings.mode, next, () => update({ mode: next }))}
           />
         </Row>
-        <Row title="Window backdrop" description="Acrylic and Glass show your desktop blurred behind the window (Glass is clearer). Mica is Windows 11's own material">
+        <Row title="Window backdrop" description={`Acrylic and Glass show your desktop blurred behind the window (Glass is clearer).${mica ? " Mica is Windows 11's own material" : ''}`}>
           <SegmentedControl
             label="Window backdrop"
             options={[
-              { value: 'mica', label: 'Mica' },
+              ...(mica ? [{ value: 'mica' as const, label: 'Mica' }] : []),
               { value: 'acrylic', label: 'Acrylic' },
               { value: 'glass', label: 'Glass' },
               { value: 'none', label: 'Gradient' },
             ]}
-            value={backdrop}
+            // Without Mica the window shows the gradient in its place; the choice stays for the day this PC has Windows 11.
+            value={!mica && backdrop === 'mica' ? 'none' : backdrop}
             onChange={(next) => option('Window backdrop', settings.backdrop, next, () => update({ backdrop: next }))}
           />
         </Row>
@@ -276,9 +299,10 @@ export function SettingsPage() {
             onChange={() => void saveSettings({ desktopNotifications: !settings.desktopNotifications })}
           />
         </Row>
+        <HighlightRow />
       </Section>
 
-      <Section title="Administrator">
+      {!STORE && <Section title="Administrator">
         <Row
           title="Elevation"
           description={
@@ -308,13 +332,19 @@ export function SettingsPage() {
             onChange={() => void saveSettings({ alwaysStartAsAdmin: !settings.alwaysStartAsAdmin })}
           />
         </Row>
-      </Section>
+      </Section>}
 
       <Section title="About">
-        <Row title="Version" description="Windows All-in-One Utility">
+        <Row title="Version" description={APP_NAME}>
           <span className="numeric text-[12.5px] text-muted">v{appVersion}</span>
         </Row>
-        <UninstallRow />
+        {STORE ? (
+          <Row title="Remove the app" description="Turn off the widgets and Display colours first, so that your lock screen and your monitors are as they were. Then remove it in Windows under Settings > Apps. Desktop icons you put into folders stay in “Desktop Utility” in your user folder.">
+            <span />
+          </Row>
+        ) : (
+          <UninstallRow />
+        )}
       </Section>
 
       <Section title="Credits" hint="The people whose open source work is part of this app.">

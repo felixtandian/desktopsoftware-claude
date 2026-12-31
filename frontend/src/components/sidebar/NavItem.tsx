@@ -2,7 +2,9 @@ import { AnimatePresence, motion } from 'motion/react';
 import { cn } from '../../lib/cn';
 import { springSnappy } from '../../lib/motion';
 import type { RouteDef } from '../app-shell/routes';
+import { useNewOn } from '../../stores/highlights';
 import { Badge } from '../ui/Display';
+import { NewCount } from '../ui/NewMark';
 import { Tooltip } from '../ui/Tooltip';
 
 /** Text that fades out while the rail narrows, so labels never wrap mid-animation. */
@@ -25,6 +27,7 @@ export function Label({ show, children, className }: { show: boolean; children: 
 
 export function NavItem({ route, expanded, active, badge, onSelect }: { route: RouteDef; expanded: boolean; active: boolean; badge: string | undefined; onSelect: () => void }) {
   const Icon = route.icon;
+  const fresh = useNewOn({ view: route.id });
   const button = (
     <button
       type="button"
@@ -35,6 +38,7 @@ export function NavItem({ route, expanded, active, badge, onSelect }: { route: R
         'relative flex h-9 w-full items-center gap-3 rounded-[12px] text-left text-[13px] font-medium outline-none transition-colors',
         expanded ? 'px-3' : 'justify-center px-0',
         active ? 'text-text' : 'text-muted hover:bg-[var(--hover)] hover:text-text',
+        fresh > 0 && 'is-new',
       )}
     >
       {active && (
@@ -60,6 +64,7 @@ export function NavItem({ route, expanded, active, badge, onSelect }: { route: R
           {badge}
         </Badge>
       )}
+      <NewCount count={fresh} className={expanded ? 'relative' : 'absolute right-1 top-0.5'} />
       {badge && !expanded && <span className="absolute right-3 top-2 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />}
     </button>
   );

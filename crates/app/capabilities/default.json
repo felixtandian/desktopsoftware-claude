@@ -1,12 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Minimal capabilities for the main window and the performance overlay (HUD and its control panel). No shell or filesystem access is granted to the frontend; all privileged work goes through validated IPC commands. Window permissions only drive the custom title bar.",
+  "description": "Minimal capabilities for the main window and the control panel of the performance overlay. No shell or filesystem access is granted to the frontend; all privileged work goes through validated IPC commands. Window permissions only drive the custom title bar.",
   "windows": [
     "main",
-    "overlay",
-    "overlay-panel",
-    "overlay-*"
+    "overlay-panel"
   ],
   "permissions": [
     "core:default",

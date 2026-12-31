@@ -25,6 +25,7 @@ import { SegmentedControl } from '../ui/SegmentedControl';
 import { Sparkline } from '../ui/Sparkline';
 import { Switch } from '../ui/Switch';
 import { toneForPercent } from '../ui/tone';
+import { isHere } from '../app-shell/routes';
 
 type Icon = ComponentType<{ size?: number; className?: string; 'aria-hidden'?: boolean }>;
 
@@ -290,7 +291,7 @@ function QuickCleanTile() {
   const total = totalJunk(junk);
   const navigate = useUiStore((s) => s.navigate);
   return (
-    <GlassCard span={4} rows={3} eyebrow="Quick clean" title={total === null ? 'Measuring junk…' : `${formatBytes(total)} reclaimable`} actions={<TileIcon icon={Trash2} />}>
+    <GlassCard span={isHere('startup') ? 4 : 6} rows={3} eyebrow="Quick clean" title={total === null ? 'Measuring junk…' : `${formatBytes(total)} reclaimable`} actions={<TileIcon icon={Trash2} />}>
       <ul className="flex flex-col gap-1.5 text-[12.5px]">
         {(junk ? [...junk].sort((a, b) => b.bytes - a.bytes).map((item) => item.target) : JUNK_TARGETS).slice(0, 5).map((target) => {
           const entry = junk?.find((item) => item.target === target);
@@ -412,7 +413,7 @@ function QuickTogglesTile() {
             />
           )}
         </div>
-        <div className="flex items-center justify-between gap-3 py-2.5">
+        {isHere('effects') && <div className="flex items-center justify-between gap-3 py-2.5">
           <div>
             <p className="text-[13px] font-medium text-text">Visual effects</p>
             <p className="text-[11.5px] text-muted">Windows animations and shadows</p>
@@ -428,7 +429,7 @@ function QuickTogglesTile() {
               { value: 0, label: 'Auto' },
             ]}
           />
-        </div>
+        </div>}
         <div className="flex items-center justify-between gap-3 py-2.5">
           <div>
             <p className="text-[13px] font-medium text-text">Start with Windows</p>
@@ -448,7 +449,7 @@ function QuickTogglesTile() {
 function DrivesTile() {
   const disks = useInsights((s) => s.disks);
   return (
-    <GlassCard span={6} rows={3} eyebrow="Drive health" title={disks ? `${disks.length} drive${disks.length === 1 ? '' : 's'}` : 'Reading drives…'} actions={<OpenLink view="disks" label="Open disks" />}>
+    <GlassCard span={isHere('startup') ? 6 : 12} rows={3} eyebrow="Drive health" title={disks ? `${disks.length} drive${disks.length === 1 ? '' : 's'}` : 'Reading drives…'} actions={<OpenLink view="disks" label="Open disks" />}>
       <ul className="flex flex-col gap-3">
         {disks?.slice(0, 4).map((disk) => {
           const used = disk.totalBytes > 0 ? (disk.usedBytes / disk.totalBytes) * 100 : 0;
@@ -496,8 +497,8 @@ export function DashboardPage() {
       <StorageTile />
       <NetworkTile />
       <QuickCleanTile />
-      <StartupTile />
-      <DebloatTile />
+      {isHere('startup') && <StartupTile />}
+      {isHere('debloat') && <DebloatTile />}
       <QuickTogglesTile />
       <DrivesTile />
     </BentoGrid>

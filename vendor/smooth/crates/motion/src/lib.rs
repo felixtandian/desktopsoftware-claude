@@ -111,6 +111,10 @@ impl Animated {
         let far = |i: &u32| (self.spring.sample(self.from, self.velocity, self.target, gone + *i as f32 * STEP).0 - self.target).abs() > eps;
         (0..=steps).rev().find(far).map_or(Duration::ZERO, |i| Duration::from_secs_f32((i + 1) as f32 * STEP))
     }
+    /// Utility: when that is, if it has to move at all.
+    pub fn rests_at(&self) -> Option<Instant> {
+        (!self.instant).then(|| self.start + Duration::from_secs_f32(self.spring.settle(0.0005)))
+    }
     pub fn settled(&self, now: Instant) -> bool {
         self.instant || now.saturating_duration_since(self.start).as_secs_f32() > self.spring.settle(0.0005)
     }

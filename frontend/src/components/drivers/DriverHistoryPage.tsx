@@ -21,7 +21,7 @@ const KIND: Record<HistoryKind, { label: string; icon: typeof Download }> = {
   fix: { label: 'Fix', icon: Wrench },
 };
 
-/** Everything Driver Booster changed, newest first, with rollback for updates. */
+/** Everything Driver Updater changed, newest first, with rollback for updates. */
 export function DriverHistoryPage() {
   const elevated = useElevated();
   const [entries, setEntries] = useState<HistoryEntry[]>([]);

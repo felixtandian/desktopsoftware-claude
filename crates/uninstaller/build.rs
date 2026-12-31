@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 fn main() {
+    static_vcruntime::metabuild();
     println!("cargo:rerun-if-changed=app.manifest");
     let windows = std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc");
     if windows {
@@ -15,10 +16,13 @@ fn main() {
             .set_icon("../app/icons/icon.ico")
             .set("ProductName", "Windows All-in-One Utility")
             .set("FileDescription", "Utility Uninstaller")
-            .set("CompanyName", "Tahsan Ahmed Rafat and contributors")
+            .set("CompanyName", "Tahsan Ahmed Rafat")
             .set("OriginalFilename", "utility-uninstaller.exe")
             .set("InternalName", "utility-uninstaller")
-            .set("LegalCopyright", "Apache-2.0");
+            .set(
+                "LegalCopyright",
+                "Copyright 2026 Tahsan Ahmed Rafat and contributors, Apache-2.0",
+            );
         if let Err(error) = about.compile() {
             println!("cargo:warning=no version information: {error}");
         }

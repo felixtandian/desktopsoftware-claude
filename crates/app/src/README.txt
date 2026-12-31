@@ -4,6 +4,7 @@ crates/app/src/
 Rust sources for the main application crate.
 
 ipc/       Typed command surface (frontend -> Rust).
+hud/       The statistics and the keys on the screen, drawn without a web view.
 settings.rs AppSettings, SettingsPatch and the thread-safe store.
 logging.rs Subscriber + rotating log directory.
 lib.rs     run() wires everything together; main.rs calls it.

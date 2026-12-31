@@ -68,7 +68,7 @@ jobs:
       - name: Install NSIS
         shell: pwsh
         run: |
-          choco install nsis -y --no-progress
+          choco install nsis --version=3.11.0 -y --no-progress
           "${env:ProgramFiles(x86)}\NSIS" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
       - run: cargo build -p windows-all-in-one-utility -p utility-updater -p utility-uninstaller
       - name: Installer and administrator start, end to end

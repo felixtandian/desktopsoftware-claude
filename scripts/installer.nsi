@@ -15,6 +15,10 @@ SetCompressor /SOLID lzma
 !ifndef VERSION
   !error "Pass /DVERSION=x.y.z"
 !endif
+; Windows wants numbers only in the file version: 1.6.2 for 1.6.2-beta.1.
+!ifndef VERSION_NUMBERS
+  !define VERSION_NUMBERS "${VERSION}"
+!endif
 !ifndef SOURCE_EXE
   !error "Pass /DSOURCE_EXE=path\to\windows-all-in-one-utility.exe"
 !endif
@@ -55,14 +59,18 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel user
 ShowInstDetails nevershow
 BrandingText "${APP_NAME} ${VERSION}"
+!ifdef SIGN
+  ; The uninstaller is made here, so only here it can be signed.
+  !uninstfinalize '$%UTILITY_SIGN_COMMAND%' = 0
+!endif
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_NUMBERS}.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Setup"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
-VIAddVersionKey "LegalCopyright" "Apache-2.0"
+VIAddVersionKey "LegalCopyright" "Copyright 2026 Tahsan Ahmed Rafat and contributors, Apache-2.0"
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -102,14 +110,52 @@ Var Relaunch
 
 ; -- Running instance --------------------------------------------------------
 
+; Is this program of ours running? Windows doesn't let anybody open its file for
+; writing then. Nothing is started to find out, and on a first install, when
+; there is no such file, nothing happens at all.
+!macro IS_RUNNING FILE RESULT
+  StrCpy ${RESULT} 0
+  ${If} ${FileExists} "${FILE}"
+    ClearErrors
+    FileOpen $9 "${FILE}" a
+    ${If} ${Errors}
+      StrCpy ${RESULT} 1
+    ${Else}
+      FileClose $9
+    ${EndIf}
+    ClearErrors
+  ${EndIf}
+!macroend
+
+; Closes what has this file in use through the Restart Manager of Windows, as
+; Windows Installer does: only programs that really use this very file.
+!macro CLOSE_USER_OF FILE
+  Push $R7
+  Push $R8
+  Push $R9
+  System::Call 'rstrtmgr::RmStartSession(*i .R9, i 0, w .R8) i .R8'
+  ${If} $R8 == 0
+    System::Call '*(&w1024 "${FILE}") p .R8'
+    System::Call '*(p R8) p .R7'
+    System::Call 'rstrtmgr::RmRegisterResources(i R9, i 1, p R7, i 0, p 0, i 0, p 0)'
+    ; 1: also if it doesn't answer, as it does not while it is in the tray.
+    System::Call 'rstrtmgr::RmShutdown(i R9, i 1, p 0)'
+    System::Call 'rstrtmgr::RmEndSession(i R9)'
+    System::Free $R7
+    System::Free $R8
+  ${EndIf}
+  Pop $R9
+  Pop $R8
+  Pop $R7
+!macroend
+
 ; Utility Updater starts this setup and then exits. Wait for it, so its exe
 ; can be replaced (a running exe can't be overwritten).
 !macro WAIT_FOR_UPDATER
   StrCpy $1 0
   ${Do}
-    nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq utility-updater.exe" /NH | find /I "utility-updater.exe"'
-    Pop $0
-    ${If} $0 != 0
+    !insertmacro IS_RUNNING "$INSTDIR\utility-updater.exe" $0
+    ${If} $0 == 0
       ${Break}
     ${EndIf}
     IntOp $1 $1 + 1
@@ -121,21 +167,35 @@ Var Relaunch
 !macroend
 
 !macro CLOSE_RUNNING_APP
-  ; find's exit code is 0 when the exe is listed (independent of the
-  ; Windows display language, unlike tasklist's own messages).
-  nsExec::Exec 'cmd /c tasklist /FI "IMAGENAME eq ${APP_EXE}" /NH | find /I "${APP_EXE}"'
-  Pop $0
-  ${If} $0 == 0
+  !insertmacro IS_RUNNING "$INSTDIR\${APP_EXE}" $0
+  ${If} $0 == 1
     ${If} ${Silent}
-      ; The updater exits right after starting setup; give it a moment.
-      Sleep 2500
+      ; The app exits right after starting setup; give it a moment.
+      StrCpy $1 0
+      ${Do}
+        Sleep 500
+        !insertmacro IS_RUNNING "$INSTDIR\${APP_EXE}" $0
+        IntOp $1 $1 + 1
+        ${If} $1 > 9
+          ${Break}
+        ${EndIf}
+      ${LoopUntil} $0 == 0
     ${Else}
       MessageBox MB_OKCANCEL|MB_ICONINFORMATION "${APP_NAME} is running. Setup will close it to continue." IDOK +2
       Abort
     ${EndIf}
-    nsExec::Exec 'taskkill /IM "${APP_EXE}" /F'
-    Pop $0
-    Sleep 800
+    ${If} $0 == 1
+    ${AndIf} ${FileExists} "$INSTDIR\utility-uninstaller.exe"
+      ; Our own program closes it at once, and only the one in this folder.
+      nsExec::Exec '"$INSTDIR\utility-uninstaller.exe" --close "$INSTDIR"'
+      Pop $0
+      Sleep 300
+      !insertmacro IS_RUNNING "$INSTDIR\${APP_EXE}" $0
+    ${EndIf}
+    ${If} $0 == 1
+      !insertmacro CLOSE_USER_OF "$INSTDIR\${APP_EXE}"
+      Sleep 800
+    ${EndIf}
   ${EndIf}
 !macroend
 
@@ -174,6 +234,19 @@ Section "Install"
   CreateShortcut "$SMPROGRAMS\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
   CreateShortcut "$SMPROGRAMS\Update ${APP_NAME}.lnk" "$INSTDIR\utility-updater.exe" "" "$INSTDIR\${APP_EXE}" 0
   CreateShortcut "$SMPROGRAMS\Uninstall ${APP_NAME}.lnk" "$INSTDIR\utility-uninstaller.exe" "" "$INSTDIR\${APP_EXE}" 0
+
+  ; Windows 11 has the WebView2 runtime, and nearly every Windows 10. Without it the app cannot start.
+  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    ReadRegStr $0 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ${If} $0 == ""
+  ${OrIf} $0 == "0.0.0.0"
+    MessageBox MB_YESNO|MB_ICONINFORMATION "${APP_NAME} needs Microsoft's WebView2 runtime, which this PC does not have yet.$\r$\n$\r$\nOpen Microsoft's download page now? Install it, then start the app." /SD IDNO IDNO no_runtime
+      ExecShell "open" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+    no_runtime:
+  ${EndIf}
 
   ; Toast notifications show the app's name and icon for this ID.
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${APP_ID}" "DisplayName" "${APP_NAME}"

@@ -18,6 +18,7 @@ import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 import { Skeleton } from '../ui/Display';
 import { GlassCard } from '../ui/GlassCard';
+import { STORE } from '../../lib/edition';
 
 /** Categories preselected after a scan: safe, regenerable, no admin needed. */
 const DEFAULT_SELECTED: CleanTarget[] = ['userTemp', 'thumbnailCache', 'chromeCache', 'edgeCache', 'braveCache', 'firefoxCache', 'operaCache', 'shaderCache', 'crashDumps'];
@@ -25,10 +26,11 @@ const DEFAULT_SELECTED: CleanTarget[] = ['userTemp', 'thumbnailCache', 'chromeCa
 const GROUP_ICON: Record<CleanGroup, LucideIcon> = { system: HardDrive, browsers: Globe, graphics: MonitorCog, windows: RefreshCw, apps: Boxes };
 
 /** Bento placement: the four main groups share a row; Apps sits beside Quarantine. */
+// Without the Windows group three share the row.
 const GROUP_SPAN: Record<CleanGroup, string> = {
-  system: 'xl:col-span-3',
-  browsers: 'xl:col-span-3',
-  graphics: 'xl:col-span-3',
+  system: STORE ? 'xl:col-span-4' : 'xl:col-span-3',
+  browsers: STORE ? 'xl:col-span-4' : 'xl:col-span-3',
+  graphics: STORE ? 'xl:col-span-4' : 'xl:col-span-3',
   windows: 'xl:col-span-3',
   apps: 'xl:col-span-6',
 };
@@ -180,7 +182,7 @@ export function CleanerPage() {
         )}
       </GlassCard>
 
-      {!elevated && (
+      {!STORE && !elevated && (
         <p className="callout callout-warn flex items-center gap-2 text-[12.5px] text-text">
           <ShieldAlert size={14} className="text-warn" aria-hidden />
           Categories marked with a shield need administrator rights. Use the Standard badge in the title bar to restart as administrator.

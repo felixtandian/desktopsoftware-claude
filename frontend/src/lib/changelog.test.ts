@@ -52,6 +52,13 @@ describe('parseChangelog', () => {
     expect(changes.fixed).toEqual(['Signed updates.']);
   });
 
+  it('keeps what is written above the lists', () => {
+    const [release, older] = parseChangelog('## [2.0.0] - 2026-01-01\n\nMuch **lighter**\nthan before.\n\nAnd faster.\n\n### Added\n\n- One.\n\nNot this.\n\n## [1.0.0]\n\n- First.\n');
+    expect(release?.intro).toBe('Much lighter than before. And faster.');
+    expect(release?.changes.new).toEqual(['One.']);
+    expect(older?.intro).toBe('');
+  });
+
   it('treats bullets without a heading as new', () => {
     expect(releases[1]?.changes.new).toEqual(['Initial release.']);
   });

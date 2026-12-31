@@ -2,7 +2,7 @@
 
 ## Installing
 
-- **Installer:** download `WindowsAllInOneUtility_x.y.z_x64-setup.exe` from the
+- **Installer:** download `windows-all-in-one-utility-x.y.z-setup.exe` from the
   [Releases](https://github.com/rafatahmed210907/desktopsoftware-claude/releases) page.
   It installs for the current user (no administrator prompt needed).
 - **Portable:** download the `.zip`, extract anywhere and run the `.exe`.
@@ -22,7 +22,11 @@ shows live system information.
 
 The left navigation collapses to a narrow rail and expands when you hover over it.
 
-At its top you switch between **Utility**, **Booster** (Driver Booster) and **Widgets**.
+At its top you switch between **Utility**, **Drivers** (Driver Updater) and **Widgets**.
+
+After an update, new options glow: their section shows how many there are, then the page in the sidebar, then the option
+itself with the word *New*. A mark goes away as soon as you point at the option, click it or change it. Under Settings you can
+switch this off or see the marks again.
 
 ## Overlay on several monitors
 
@@ -120,7 +124,7 @@ widgets keep and send is listed in [widgets.md](widgets.md#privacy).
 Open **Cleaner** to preview what would be removed from your user temp folder,
 Windows temp, Prefetch (admin), or the Recycle Bin. Nothing is deleted until you
 confirm the preview. Cleaned files are moved into a 30-day quarantine with a
-SHA-256 manifest and can be restored with one click. Files modified in the last
+manifest and can be restored with one click. Files modified in the last
 hour, reparse points, and anything outside the allowlisted roots are skipped.
 
 ## Startup apps

@@ -119,7 +119,8 @@ pub fn updater_launch(app: AppHandle) -> Result<(), String> {
         args.push("--app-dir");
         args.push(dir);
     }
-    // Always launch de-elevated: the updater lives in a user-writable folder.
+    // Never as administrator: it lies in a folder that any program of the user
+    // can change, and what it installs is for this user only.
     core_system::user_process::spawn(&updater, &args)
         .map(|_| ())
         .map_err(|error| format!("Couldn't start Utility Updater: {error}"))?;
@@ -347,7 +348,7 @@ pub fn updater_install(app: AppHandle, state: State<'_, UpdaterState>) -> Result
                         .to_owned(),
                 );
             }
-            // Drop administrator rights before running the per-user installer.
+            // For this user only, so it needs no more rights than the user has.
             core_system::user_process::spawn(&path, &["/S", "/RELAUNCH"])
                 .map(|_| ())
                 .map_err(|error| format!("Couldn't start the installer: {error}"))?;

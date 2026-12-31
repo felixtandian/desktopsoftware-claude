@@ -9,11 +9,11 @@ describe('Minimal control', () => {
       for (const { id, patch } of presets) expect(presetOf({ ...WIDGET_DEFAULTS, ...patch }, presets as typeof STYLES)).toBe(id);
     }
     expect(presetOf(WIDGET_DEFAULTS, STYLES)).toBe('frosted');
-    expect(presetOf(WIDGET_DEFAULTS, GLASS_SCOPES)).toBe('all');
+    expect(presetOf(WIDGET_DEFAULTS, GLASS_SCOPES)).toBe('windows');
     expect(presetOf(WIDGET_DEFAULTS, NOTE_PLACES)).toBe('pill');
     expect(presetOf({ ...WIDGET_DEFAULTS, tint: 0.5 }, STYLES)).toBeUndefined();
     expect(presetOf({ ...WIDGET_DEFAULTS, glassApps: ['terminal'] }, GLASS_SCOPES)).toBeUndefined();
-    expect(presetOf({ ...WIDGET_DEFAULTS, glassApps: [...WIDGET_DEFAULTS.glassApps].reverse() }, GLASS_SCOPES)).toBe('all');
+    expect(presetOf({ ...WIDGET_DEFAULTS, glassApps: [...WIDGET_DEFAULTS.glassApps].reverse() }, GLASS_SCOPES)).toBe('windows');
   });
 
   it('switches Start, Alt + Tab and Win + V together', () => {

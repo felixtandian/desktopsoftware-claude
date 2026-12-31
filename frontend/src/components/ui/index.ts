@@ -9,7 +9,6 @@ export type { MenuEntry, MenuPosition } from './menu';
 export { Dialog } from './Dialog';
 export { Badge, EmptyState, ProgressBar, Skeleton, StatusDot } from './Display';
 export { GlassCard } from './GlassCard';
-export { LiquidFilter } from './LiquidFilter';
 export { Popover } from './Popover';
 export { Portal } from './Portal';
 export { RingGauge } from './RingGauge';

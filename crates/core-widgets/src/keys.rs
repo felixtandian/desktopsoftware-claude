@@ -63,10 +63,11 @@ pub const SWITCH: &str = "--widget-keys";
 
 /// Starts the helper whenever the widgets want keys, if the app runs as
 /// administrator. Otherwise it could see no more keys than the widgets do, and
-/// there is nothing to do.
+/// there is nothing to do. On a 32-bit Windows a key does not fit into the two
+/// numbers of the message, so there the shortcuts stop at such programs.
 pub fn start(program: PathBuf, data: PathBuf) {
     #[cfg(windows)]
-    if core_system::elevation::is_elevated() {
+    if cfg!(target_pointer_width = "64") && core_system::elevation::is_elevated() {
         let _ = std::thread::Builder::new()
             .name("widget-keys".to_owned())
             .spawn(move || keeper::run(program, data));
@@ -223,6 +224,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(target_pointer_width = "64")]
     fn a_key_as_two_numbers() {
         // The same numbers as in the test of vendor/smooth, platform/src/above.rs.
         let tab = Passed {

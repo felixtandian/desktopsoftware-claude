@@ -15,6 +15,18 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 const ICONS: &str = "Segoe Fluent Icons";
 const ICONS_FALLBACK: &str = "Segoe MDL2 Assets";
+/// Utility: two of the icons that are not, or perhaps not, in the older one, and what stands in for the second.
+const MEMORY: char = '\u{EEA0}';
+const HIDE: char = '\u{ED1A}';
+const REMOVE: char = '\u{E738}';
+/// Utility: Windows' own typeface, small and large. Windows 10 has only the older one, and asked for one that is not there it
+/// takes whatever it finds, with other widths and without the weights in between.
+const SYSTEM: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI Variable Display"];
+const SYSTEM_FALLBACK: &str = "Segoe UI";
+/// Utility: draw as on Windows 10, to look at that without one. Only in what is built for trying.
+fn as_on_10() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("SMOOTH_AS_10").is_some()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Align {
@@ -41,6 +53,7 @@ pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
+    new_icons: std::cell::OnceCell<bool>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
     round: ID2D1StrokeStyle,
@@ -61,22 +74,31 @@ impl Shared {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let tabular = dwrite.CreateTypography()?;
             tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-            Ok(Self {
+            let shared = Self {
                 dwrite,
                 tabular,
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
-                family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
+                family: Default::default(),
+                new_icons: Default::default(),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
-            })
+            };
+            shared.set_family("");
+            Ok(shared)
         }
     }
     /// Empty name: the system's own typeface.
     pub fn set_family(&self, name: &str) {
         let sys = name.is_empty() || !self.has_family(name);
-        *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
+        *self.family.borrow_mut() = if !sys {
+            (name.into(), name.into())
+        } else if self.has_family(SYSTEM[0]) {
+            (SYSTEM[0].into(), SYSTEM[1].into())
+        } else {
+            (SYSTEM_FALLBACK.into(), SYSTEM_FALLBACK.into())
+        };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
     }
@@ -92,7 +114,14 @@ impl Shared {
             self.widths.borrow_mut().clear();
         }
     }
+    /// Utility: whether the icons of Windows 11 are here. Asked for with every icon, so it is remembered.
+    fn has_new_icons(&self) -> bool {
+        *self.new_icons.get_or_init(|| self.has_family(ICONS))
+    }
     pub fn has_family(&self, name: &str) -> bool {
+        if as_on_10() && (name == ICONS || SYSTEM.contains(&name)) {
+            return false;
+        }
         unsafe {
             let mut c = None;
             let (mut i, mut ok) = (0, BOOL(0));
@@ -107,7 +136,7 @@ impl Shared {
         unsafe {
             let fam = self.family.borrow();
             let name = if icon {
-                HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+                HSTRING::from(if self.has_new_icons() { ICONS } else { ICONS_FALLBACK })
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -426,12 +455,30 @@ impl<'a> Painter<'a> {
         if !self.sees(a) {
             return;
         }
+        // Utility: the icons of Windows 10 have no memory.
+        if glyph == MEMORY && !self.gfx.shared.has_new_icons() {
+            return self.memory(a, size, col);
+        }
+        let glyph = if glyph == HIDE && !self.gfx.shared.has_new_icons() { REMOVE } else { glyph };
         let Some(b) = self.brush(col) else { return };
         unsafe {
             let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        }
+    }
+    /// Utility: a memory module: a board with three chips, and its contacts below.
+    fn memory(&self, a: Rect, size: f32, col: Color) {
+        let (w, h, line) = (size * 0.94, size * 0.5, (size * 0.075).max(1.0));
+        let board = rect(a.cx() - w / 2.0, a.cy() - h / 2.0 - size * 0.08, w, h);
+        self.stroke(board, size * 0.09, line, col);
+        let step = w / 4.0;
+        for i in 1..=3 {
+            self.fill(rect(board.x + step * i as f32 - size * 0.065, board.y + h * 0.3, size * 0.13, h * 0.4), 0.0, col);
+        }
+        for i in 0..5 {
+            self.fill(rect(board.x + w * (0.14 + 0.18 * i as f32) - line / 2.0, board.bottom(), line, size * 0.13), 0.0, col);
         }
     }
     /// Utility: the same, turned clockwise around its middle.

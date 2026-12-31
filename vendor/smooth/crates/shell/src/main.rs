@@ -65,6 +65,8 @@ fn main() {
     }
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     smooth_core::i18n::set_language(util::system_look().language);
+    // Utility: a package cannot say so on the command line.
+    let first = if first.is_empty() && smooth_platform::package::STORE && smooth_platform::package::started_at_sign_in() { install::SIGN_IN } else { first };
     match first {
         "" | "--try" => run(first == "--try", false),
         // Only if it was on when the computer was turned off.
@@ -78,7 +80,6 @@ fn main() {
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL),
-        "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => {
             taskbar::restore();
             smooth_platform::glassed::restore();

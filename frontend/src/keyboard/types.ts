@@ -70,17 +70,8 @@ export interface Area {
   height: number;
 }
 
-/** Mirrors `HudScreen` in crates/app/src/keyboard/screens.rs: what one HUD window draws. */
-export interface HudScreen {
-  stats: boolean;
-  keys: boolean;
-  area: Area;
-}
-
 export const KEYBOARD_SETTINGS_EVENT = 'keyboard://settings';
 export const KEYBOARD_INPUT_EVENT = 'keyboard://input';
-/** Settings being dragged, for the screen only. */
-export const KEYBOARD_PREVIEW_EVENT = 'keyboard://preview';
 export const KEYBOARD_SCREENS_EVENT = 'keyboard://screens';
 export const KEYBOARD_VOICE_EVENT = 'keyboard://voice';
 

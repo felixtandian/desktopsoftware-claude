@@ -1,3 +1,5 @@
+import { STORE } from '../lib/edition';
+
 // Mirrors core_model cleaner/startup/audit types.
 
 export type CleanTarget =
@@ -98,7 +100,7 @@ export interface CleanTargetInfo {
   group: CleanGroup;
 }
 
-export const CLEAN_GROUPS: { id: CleanGroup; label: string; description: string }[] = [
+const EVERY_GROUP: { id: CleanGroup; label: string; description: string }[] = [
   { id: 'system', label: 'System junk', description: 'Temporary files, thumbnails and the Recycle Bin.' },
   { id: 'browsers', label: 'Browsers', description: 'Web caches only. Never history, cookies or saved passwords.' },
   { id: 'graphics', label: 'Graphics & crashes', description: 'Shader caches rebuild automatically; crash dumps are leftovers.' },
@@ -106,7 +108,7 @@ export const CLEAN_GROUPS: { id: CleanGroup; label: string; description: string 
   { id: 'apps', label: 'Apps & developer', description: 'Discord, VS Code, Slack, Teams, Spotify, npm, pip, NuGet.' },
 ];
 
-export const CLEAN_TARGETS: CleanTargetInfo[] = [
+const EVERY_TARGET: CleanTargetInfo[] = [
   { id: 'userTemp', group: 'system', label: 'User temp', description: 'Temporary files in %TEMP% for your account.', admin: false },
   { id: 'windowsTemp', group: 'system', label: 'Windows temp', description: 'C:\\Windows\\Temp leftovers.', admin: true },
   { id: 'prefetch', group: 'system', label: 'Prefetch', description: 'Windows app launch cache. Rebuilt as you use apps.', admin: true },
@@ -125,6 +127,9 @@ export const CLEAN_TARGETS: CleanTargetInfo[] = [
   { id: 'appCaches', group: 'apps', label: 'App caches', description: 'Discord, VS Code, Slack, Teams and Spotify caches.', admin: false },
   { id: 'devCaches', group: 'apps', label: 'Developer caches', description: 'npm, pip, NuGet and Yarn package caches. Re-downloaded when needed.', admin: false },
 ];
+/** What the cleaner can clean. The Store edition never asks for administrator rights. */
+export const CLEAN_TARGETS = EVERY_TARGET.filter((target) => !STORE || !target.admin);
+export const CLEAN_GROUPS = EVERY_GROUP.filter(({ id }) => CLEAN_TARGETS.some((target) => target.group === id));
 
 export type Recommendation = 'safe' | 'review' | 'danger';
 export type ChangeKind = 'registry' | 'appx' | 'scheduledTask';

@@ -15,6 +15,8 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
+// 32 bits wide on a 32-bit Windows, and these are not.
+use crate::util::long::{GetWindowLongPtrW, SetWindowLongPtrW};
 
 const MARK: PCWSTR = w!("UtilityGlass");
 /// What store apps, and the settings of Windows, are shown in. It belongs to Explorer or to a program of its own.
@@ -88,6 +90,30 @@ fn app(class: &str, exe: &str) -> Option<GlassApp> {
     })
 }
 
+/// Utility: the program of a window. Asked for every window again and again, so it is remembered for as long as the window
+/// belongs to that process. A frame of the store says its own only once it is there.
+fn exe_of(h: HWND) -> String {
+    thread_local!(static KNOWN: std::cell::RefCell<std::collections::HashMap<(isize, u32), String>> = Default::default());
+    if wins::class(h) == FRAME {
+        return wins::owner_of(h).exe.to_lowercase();
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(exe) = known.get(&(id(h), pid)) {
+            return exe.clone();
+        }
+        let exe = crate::util::process_path(pid).unwrap_or_default().to_lowercase();
+        if known.len() > 500 {
+            known.clear();
+        }
+        if !exe.is_empty() && !exe.ends_with("applicationframehost.exe") {
+            known.insert((id(h), pid), exe.clone());
+        }
+        exe
+    })
+}
+
 impl Which {
     pub fn has(&self, h: isize) -> bool {
         if is_menu(h) {
@@ -100,7 +126,7 @@ impl Which {
             return false;
         }
         let class = wins::class(h);
-        let exe = wins::owner_of(h).exe.to_lowercase();
+        let exe = exe_of(h);
         let Some(app) = app(&class, &exe) else { return false };
         // Dialogs belong to their window and are not on the taskbar.
         let own = app == GlassApp::Explorer || wins::on_taskbar(h);
@@ -114,7 +140,7 @@ impl Which {
     /// Is there a store app of which Windows does not say yet which one it is? Its frame comes first.
     pub fn waits(&self) -> bool {
         let framed = [GlassApp::Settings, GlassApp::Calculator, GlassApp::Others].iter().any(|a| self.apps.contains(a)) || !self.also.is_empty();
-        framed && all().into_iter().any(|h| wins::class(h) == FRAME && wins::on_taskbar(h) && app(FRAME, &wins::owner_of(h).exe.to_lowercase()).is_none())
+        framed && all().into_iter().any(|h| wins::class(h) == FRAME && wins::on_taskbar(h) && app(FRAME, &exe_of(h)).is_none())
     }
     /// The windows that are open now.
     pub fn windows(&self) -> Vec<isize> {
@@ -138,7 +164,7 @@ pub fn cover(tint: f32, text: GlassText, in_use: bool) -> u8 {
 /// glass that is fine behind Explorer looks like a stain on them.
 pub fn is_own_style(h: isize) -> bool {
     let w = hwnd(h);
-    !is_menu(h) && app(&wins::class(w), &wins::owner_of(w).exe.to_lowercase()) == Some(GlassApp::Others)
+    !is_menu(h) && app(&wins::class(w), &exe_of(w)) == Some(GlassApp::Others)
 }
 /// What a program like that keeps of itself: nearly all.
 pub fn cover_quiet(cover: u8) -> u8 {

@@ -23,6 +23,4 @@ export interface OverlaySettings {
   hideIdle: boolean;
 }
 
-/** `true` when nobody has used the PC for a while, `false` when somebody does again. */
-export const IDLE_EVENT = 'overlay://idle';
 export const SETTINGS_EVENT = 'overlay://settings';

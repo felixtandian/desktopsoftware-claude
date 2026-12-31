@@ -92,26 +92,22 @@
   --widget-taskbar-icon: rgb(255 255 255 / 0.22);
 
   /* Glass intensity: blur radius and the alpha of the two glass layers. */
-  --blur-glass: 28px;
   --blur-heavy: 48px;
   --glass-a1: 0.56;
   --glass-a2: 0.74;
 }
 :root[data-glass='subtle'] {
-  --blur-glass: 16px;
   --blur-heavy: 28px;
   --glass-a1: 0.72;
   --glass-a2: 0.84;
 }
 :root[data-glass='vivid'] {
-  --blur-glass: 40px;
   --blur-heavy: 64px;
   --glass-a1: 0.42;
   --glass-a2: 0.6;
 }
 /* "off" = solid surfaces, no backdrop blur at all (fastest). */
 :root[data-glass='off'] {
-  --blur-glass: 0px;
   --blur-heavy: 0px;
   --glass-a1: 1;
   --glass-a2: 1;
@@ -294,7 +290,6 @@
  * secondary text is a step stronger than on a plain backdrop.
  */
 :root[data-backdrop='wallpaper'] {
-  --wall-blur: 64px;
   --wall-tint: rgb(246 247 251 / clamp(0.58, calc(0.6 + (0.72 - var(--wall-lo, 0.4)) * 0.5 + var(--wall-busy, 0.15) * 0.9), 0.9));
   --glass-border: rgb(255 255 255 / 0.6);
   --glass-a1: 0.76;
@@ -303,7 +298,6 @@
   --faint: #50555d;
 }
 :root[data-backdrop='wallpaper'][data-material='glass'] {
-  --wall-blur: 48px;
   --wall-tint: rgb(250 251 253 / clamp(0.46, calc(0.48 + (0.72 - var(--wall-lo, 0.4)) * 0.5 + var(--wall-busy, 0.15) * 0.9), 0.86));
   --glass-a1: 0.7;
   --glass-a2: 0.84;

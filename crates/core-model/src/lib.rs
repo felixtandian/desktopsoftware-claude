@@ -9,6 +9,23 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Which edition is being built. `UTILITY_EDITION=store` at build time makes
+/// the one for the Microsoft Store; see `docs/microsoft-store.md`.
+pub const STORE: bool = is_store(option_env!("UTILITY_EDITION"));
+/// The name of the app in this edition.
+pub const APP_NAME: &str = if STORE {
+    "Desktop Utility & Widgets"
+} else {
+    "Windows All-in-One Utility"
+};
+
+const fn is_store(edition: Option<&str>) -> bool {
+    match edition {
+        Some(name) => matches!(name.as_bytes(), b"store"),
+        None => false,
+    }
+}
+
 /// A value that may be unavailable on this machine, with the reason why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "camelCase")]

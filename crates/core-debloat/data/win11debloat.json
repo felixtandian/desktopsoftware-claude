@@ -107,16 +107,6 @@
      "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\DiagTrack",
      "name": "Start",
      "value": "dword:4"
-    },
-    {
-     "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\WerSvc",
-     "name": "Start",
-     "value": "dword:4"
-    },
-    {
-     "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Spynet",
-     "name": "SubmitSamplesConsent",
-     "value": "dword:2"
     }
    ],
    "undo": [
@@ -229,16 +219,6 @@
      "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\DiagTrack",
      "name": "Start",
      "value": "dword:2"
-    },
-    {
-     "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\WerSvc",
-     "name": "Start",
-     "value": "dword:3"
-    },
-    {
-     "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Spynet",
-     "name": "SubmitSamplesConsent",
-     "value": "delete"
     }
    ]
   },

@@ -35,6 +35,10 @@ cargo build --release --features custom-protocol   # self-contained release bina
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run test
+npm --prefix frontend run build
 ```
 
 ## Debugging
@@ -46,10 +50,15 @@ cargo test --workspace
 ## Repository layout
 
 ```
-crates/app/     GPUI shell (src/ui), services (src/ipc), settings, logging
-docs/           Architecture, guides, security docs
-scripts/        CI helper scripts
-.github/        Workflows + Dependabot
+crates/app/      Tauri shell, IPC commands (src/ipc), settings, audit, tray
+crates/core-*/   Domain crates: metrics, storage, cleaner, debloat, files,
+                 processes, drivers, update, widgets, colour
+crates/updater/  Utility Updater; crates/uninstaller/ the uninstaller
+frontend/        React 19 + Vite + Tailwind 4 interface, a view per feature
+vendor/smooth/   The widgets program: its own workspace and licence
+docs/            Architecture, guides, security docs
+scripts/         Build, packaging and CI helper scripts
+.github/         Workflows + Dependabot
 ```
 
 ## Release (later phase)

@@ -1,5 +1,6 @@
 import { ShieldAlert } from 'lucide-react';
 import { restartAsAdmin } from '../../lib/elevation';
+import { STORE } from '../../lib/edition';
 import { Button } from '../ui/Button';
 
 /** Shown when an action on the page needs administrator rights. */
@@ -10,9 +11,11 @@ export function AdminBanner({ what, rest = 'Scanning and viewing work without th
       <p className="min-w-0 flex-1 text-[12.5px] text-muted">
         <span className="font-semibold text-text">Administrator rights needed.</span> {what} {rest}
       </p>
-      <Button size="sm" variant="secondary" onClick={restartAsAdmin}>
-        Restart as administrator
-      </Button>
+      {!STORE && (
+        <Button size="sm" variant="secondary" onClick={restartAsAdmin}>
+          Restart as administrator
+        </Button>
+      )}
     </div>
   );
 }

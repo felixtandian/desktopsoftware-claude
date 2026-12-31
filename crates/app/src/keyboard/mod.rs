@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Keyboard overlay: the chosen keys and the mouse on top of games and apps,
-//! lighting up as they are pressed. It is drawn by the performance overlay's
-//! click-through window (`index.html#overlay`), which shows either or both.
+//! lighting up as they are pressed. It is drawn by the app itself (see `hud`),
+//! as the performance overlay is.
 //!
 //! Privacy: it is off by default, because it shows what somebody types. Only
 //! the state of the keys that are shown leaves the input thread, and it goes
-//! to the overlay window (and to the app's window while the Keyboard page is
+//! to the overlay (and to the app's window while the Keyboard page is
 //! open) and nowhere else. Nothing is logged, stored, counted, put into
 //! telemetry or written to the audit log.
 
 #[cfg(windows)]
 mod input;
-mod parse;
+pub mod parse;
 pub mod screens;
 pub mod voice;
 #[cfg(windows)]
@@ -29,7 +29,7 @@ use core_system::displays;
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::overlay;
+use crate::{hud, overlay};
 
 pub const SETTINGS_EVENT: &str = "keyboard://settings";
 pub const INPUT_EVENT: &str = "keyboard://input";
@@ -195,8 +195,6 @@ impl KeyboardSettings {
 /// Who is told about key presses.
 #[derive(Default)]
 struct Sinks {
-    /// The overlay windows that are open (see `overlay::sync_hud`).
-    huds: Mutex<Vec<String>>,
     /// The keys are switched on.
     hud: AtomicBool,
     /// The app's window: the Keyboard page is open and can be seen.
@@ -215,7 +213,7 @@ impl Sinks {
             ..input.clone()
         };
         if self.hud.load(Ordering::Relaxed) {
-            self.to_huds(app, INPUT_EVENT, input);
+            hud::tell(hud::Message::Input(input.clone()));
         }
         if self.page.load(Ordering::Relaxed) {
             let _ = app.emit_to("main", INPUT_EVENT, input);
@@ -224,15 +222,9 @@ impl Sinks {
 
     fn say_voice(&self, app: &AppHandle, state: u8) {
         self.voice.store(state, Ordering::Relaxed);
-        self.to_huds(app, VOICE_EVENT, state);
+        hud::tell(hud::Message::Voice(state));
         if self.page.load(Ordering::Relaxed) {
             let _ = app.emit_to("main", VOICE_EVENT, state);
-        }
-    }
-
-    fn to_huds<S: Serialize + Clone>(&self, app: &AppHandle, event: &str, payload: S) {
-        for label in self.huds.lock().unwrap().iter() {
-            let _ = app.emit_to(label.as_str(), event, payload.clone());
         }
     }
 }
@@ -283,9 +275,10 @@ impl KeyboardStore {
         Ok(())
     }
 
-    /// The overlay windows that are open, to send the keys to.
-    pub fn set_huds(&self, labels: Vec<String>) {
-        *self.sinks.huds.lock().unwrap() = labels;
+    /// What is held now and what the call says, for windows that open later.
+    pub fn now(&self) -> (parse::Input, u8) {
+        let input = self.sinks.last.lock().unwrap().clone();
+        (input, self.sinks.voice.load(Ordering::Relaxed))
     }
 
     /// Whether the keys are on the screen or their page is open.
@@ -362,20 +355,16 @@ pub async fn keyboard_set(
 /// Shows settings on the screen without saving them, while a slider or the
 /// keys themselves are being dragged.
 #[tauri::command]
-pub fn keyboard_preview(
-    app: AppHandle,
-    store: tauri::State<'_, KeyboardStore>,
-    settings: KeyboardSettings,
-) -> Result<(), String> {
+pub fn keyboard_preview(settings: KeyboardSettings) -> Result<(), String> {
     settings.validate()?;
-    store.sinks.to_huds(&app, SETTINGS_EVENT, settings);
+    hud::tell(hud::Message::Preview(Box::new(settings)));
     Ok(())
 }
 
-/// What is held and which lock keys are on, for a window that just opened.
+/// What is held and which lock keys are on, for a page that just opened.
 #[tauri::command]
 pub fn keyboard_state(store: tauri::State<'_, KeyboardStore>) -> parse::Input {
-    store.sinks.last.lock().unwrap().clone()
+    store.now().0
 }
 
 /// One monitor, for the picker and the preview.

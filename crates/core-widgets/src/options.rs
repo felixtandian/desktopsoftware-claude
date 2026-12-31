@@ -34,6 +34,8 @@ enum Kind {
     DownloadSources,
     /// What the motion island shows; all of it by default.
     Activities,
+    /// The bars of the task manager widget, in their order; without the graphics card by default.
+    Gauges,
     /// Free text of at most so many characters; empty by default.
     Text(usize),
     /// Default, smallest and largest value.
@@ -173,8 +175,13 @@ const FIELDS: &[Field] = &[
         Kind::Share(1.0, 0.0, 1.0),
     ),
     field("appsInMiddle", "bar", "apps_in_middle", Kind::Switch(true)),
+    // Ours: what is beside the apps stands at the edges of the screen.
+    field("atEdges", "bar", "at_edges", Kind::Switch(false)),
     field("shrink", "bar", "shrink", Kind::Switch(false)),
     field("trayAuto", "bar", "tray_auto", Kind::Switch(true)),
+    // Ours: only their number in quick settings; the bars of the task manager.
+    field("trayFolded", "bar", "tray_folded", Kind::Switch(false)),
+    field("gauges", "bar", "gauges", Kind::Gauges),
     field("allScreens", "bar", "all_screens", Kind::Switch(true)),
     // Ours: of all screens, those that keep the taskbar of Windows.
     field(
@@ -336,6 +343,8 @@ const FIELDS: &[Field] = &[
         Kind::Switch(false),
     ),
     field("alertsInPill", "alerts", "in_pill", Kind::Switch(true)),
+    // Ours: a long one opens, so that all of it can be read.
+    field("alertsFull", "alerts", "full", Kind::Switch(true)),
     field("alertSeconds", "alerts", "seconds", Kind::Whole(6, 2, 60)),
     field("loginCodes", "alerts", "codes", Kind::Switch(true)),
     field("screenshots", "alerts", "shots", Kind::Switch(true)),
@@ -519,8 +528,10 @@ const ISLANDS: &[&str] = &[
     "downloads",
     "steam",
     "music",
+    "gpu",
 ];
 /// What the motion island can show.
+const GAUGES: &[&str] = &["cpu", "memory", "disk", "gpu"];
 const ACTIVITIES: &[&str] = &[
     "calls",
     "voice",
@@ -556,6 +567,16 @@ const GLASS_APPS: &[&str] = &[
     "calculator",
     "terminal",
     "others",
+];
+/// Not the others: next to nothing shows through them, and Windows would have to
+/// draw every one of them as something see-through.
+const DEFAULT_GLASS: &[&str] = &[
+    "explorer",
+    "settings",
+    "menus",
+    "notepad",
+    "calculator",
+    "terminal",
 ];
 const DEFAULT_ISLANDS: &[&str] = &[
     "disk",
@@ -607,9 +628,10 @@ impl Kind {
             Kind::IconSize => json!(DEFAULT_ICON_SIZE),
             Kind::Islands => json!(DEFAULT_ISLANDS),
             Kind::Groups => json!([DEFAULT_GROUP]),
-            Kind::GlassApps => json!(GLASS_APPS),
+            Kind::GlassApps => json!(DEFAULT_GLASS),
             Kind::DownloadSources => json!(DOWNLOAD_SOURCES),
             Kind::Activities => json!(ACTIVITIES),
+            Kind::Gauges => json!(GAUGES[..3]),
             Kind::Text(_) => json!(""),
             Kind::Whole(default, ..) => json!(default),
             Kind::Share(default, ..) => json!(default),
@@ -681,6 +703,7 @@ impl Kind {
             | Kind::GlassApps
             | Kind::DownloadSources
             | Kind::Activities
+            | Kind::Gauges
             | Kind::List(_) => item
                 .as_array()?
                 .iter()
@@ -787,6 +810,9 @@ impl Kind {
             Kind::GlassApps => names(new, GLASS_APPS)?,
             Kind::DownloadSources => names(new, DOWNLOAD_SOURCES)?,
             Kind::Activities => names(new, ACTIVITIES)?,
+            // Without any of them there would be nothing to click on.
+            Kind::Gauges if new.as_array()?.is_empty() => return None,
+            Kind::Gauges => names(new, GAUGES)?,
         })
     }
 }
@@ -1109,7 +1135,7 @@ mod tests {
     #[test]
     fn programs_with_glass_are_written_as_the_widgets_read_them() {
         let scratch = Scratch::new("glass", None);
-        let default = json!(GLASS_APPS);
+        let default = json!(DEFAULT_GLASS);
         assert_eq!(read(&scratch.file()).unwrap()["glassApps"], default);
         write(&scratch.file(), &patch(json!({ "glassApps": [] }))).unwrap();
         assert_eq!(read(&scratch.file()).unwrap()["glassApps"], json!([]));

@@ -30,6 +30,10 @@ pub fn apply_backdrop(window: &WebviewWindow, backdrop: &str, mode: &str) -> &'s
     if let Err(error) = window.set_theme(theme) {
         tracing::debug!(%error, "could not set the window theme");
     }
+    if is_opaque() {
+        // Seen at the edges while the window is being resized.
+        let _ = window.set_background_color(Some(ground(mode)));
+    }
     let applied = os::supported_backdrop(backdrop, os::windows_build());
     let effects = (applied == "mica").then(|| {
         EffectsBuilder::new()
@@ -47,6 +51,27 @@ pub fn apply_backdrop(window: &WebviewWindow, backdrop: &str, mode: &str) -> &'s
     applied
 }
 
+/// Whether the main window is an ordinary one that nothing shows through. Only
+/// Windows 11 has something to show there; everything else the page paints.
+pub fn is_opaque() -> bool {
+    os::windows_build().is_some_and(|build| build < os::WINDOWS_11_BUILD)
+}
+
+/// The colour of an opaque window while its page is not there yet: `--bg` in
+/// `frontend/src/styles/tokens.css`.
+pub fn ground(mode: &str) -> tauri::window::Color {
+    let dark = match mode {
+        "dark" => true,
+        "light" => false,
+        _ => os::apps_are_dark(),
+    };
+    if dark {
+        tauri::window::Color(0x07, 0x09, 0x0c, 0xff)
+    } else {
+        tauri::window::Color(0xe8, 0xec, 0xf1, 0xff)
+    }
+}
+
 /// The desktop wallpaper for the painted Acrylic/Glass backdrop.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,36 +80,50 @@ pub struct Wallpaper {
     image: Option<String>,
     /// `rgb(r, g, b)` desktop color, used when there is no image.
     color: Option<String>,
+    /// Which picture it is. The page says which one it has, and gets no
+    /// `image` while it is still the same.
+    stamp: Option<String>,
 }
 
 /// Reads the current wallpaper. Windows keeps the image it actually shows
 /// (slideshows included) as `Themes\TranscodedWallpaper`; the registry path
 /// is the fallback. Images over 40 MB are skipped.
 #[tauri::command]
-pub async fn window_wallpaper() -> Wallpaper {
-    tauri::async_runtime::spawn_blocking(read_wallpaper)
+pub async fn window_wallpaper(known: Option<String>) -> Wallpaper {
+    tauri::async_runtime::spawn_blocking(move || read_wallpaper(known.as_deref()))
         .await
         .unwrap_or(Wallpaper {
             image: None,
             color: None,
+            stamp: None,
         })
 }
 
-fn read_wallpaper() -> Wallpaper {
+fn read_wallpaper(known: Option<&str>) -> Wallpaper {
     use base64::Engine as _;
     let transcoded = std::env::var_os("APPDATA").map(|appdata| {
         std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Themes\TranscodedWallpaper")
     });
     let registry =
         desktop_value(r"Control Panel\Desktop", "WallPaper").map(std::path::PathBuf::from);
-    let image = [transcoded, registry]
+    let found = [transcoded, registry]
         .into_iter()
         .flatten()
-        .filter(|path| {
-            std::fs::metadata(path)
-                .is_ok_and(|meta| meta.is_file() && meta.len() > 0 && meta.len() < 40 * 1024 * 1024)
-        })
-        .find_map(|path| std::fs::read(path).ok())
+        .find_map(|path| {
+            let meta = std::fs::metadata(&path).ok()?;
+            let fits = meta.is_file() && meta.len() > 0 && meta.len() < 40 * 1024 * 1024;
+            let stamp = format!(
+                "{} {:?} {}",
+                path.display(),
+                meta.modified().ok(),
+                meta.len()
+            );
+            fits.then_some((path, stamp))
+        });
+    let (path, stamp) = found.unzip();
+    let image = path
+        .filter(|_| stamp.as_deref() != known)
+        .and_then(|path| std::fs::read(path).ok())
         .and_then(|bytes| {
             let mime = image_mime(&bytes)?;
             let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
@@ -97,7 +136,11 @@ fn read_wallpaper() -> Wallpaper {
             .collect();
         (parts.len() == 3).then(|| format!("rgb({}, {}, {})", parts[0], parts[1], parts[2]))
     });
-    Wallpaper { image, color }
+    Wallpaper {
+        image,
+        color,
+        stamp,
+    }
 }
 
 /// Sniffs the image type: TranscodedWallpaper has no extension.

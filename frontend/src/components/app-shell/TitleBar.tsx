@@ -7,6 +7,7 @@ import { useUiStore } from '../../stores/uiStore';
 import { NotificationCenter } from '../notifications/NotificationCenter';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Tooltip } from '../ui/Tooltip';
+import { SHORT_NAME, STORE } from '../../lib/edition';
 
 /** The neon glass app icon (frontend/public/app-icon.png). */
 export function BrandMark({ size = 18 }: { size?: number }) {
@@ -79,7 +80,7 @@ export function TitleBar({ onOpenSearch, resolvedMode }: { onOpenSearch: () => v
       <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
         <BrandMark size={20} />
         <span data-tauri-drag-region className="truncate text-[12.5px] font-semibold tracking-tight text-text">
-          All-in-One Utility
+          {SHORT_NAME}
         </span>
         <div className="ml-2 flex items-center">
           <button type="button" className="icon-btn h-7 w-7 disabled:opacity-30" aria-label="Back (Alt+Left)" disabled={!canBack} onClick={goBack}>
@@ -100,7 +101,7 @@ export function TitleBar({ onOpenSearch, resolvedMode }: { onOpenSearch: () => v
           className="glass-pill flex h-7 w-full max-w-[380px] items-center gap-2 px-3 text-[12px] text-faint transition-colors hover:text-muted"
         >
           <Search size={13} aria-hidden />
-          <span className="flex-1 text-left">Search pages, drivers, widgets and settings…</span>
+          <span className="flex-1 text-left">{STORE ? 'Search pages, widgets and settings…' : 'Search pages, drivers, widgets and settings…'}</span>
           <kbd className="rounded-md px-1.5 text-[10px] font-medium" style={{ background: 'var(--hover)' }}>
             Ctrl K
           </kbd>
@@ -108,7 +109,7 @@ export function TitleBar({ onOpenSearch, resolvedMode }: { onOpenSearch: () => v
       </div>
 
       <div className="flex items-center gap-1">
-        {elevated !== null && (
+        {!STORE && elevated !== null && (
           <Tooltip content={elevated ? 'Running as administrator' : 'Some tools need administrator rights'} side="bottom">
             <button
               type="button"

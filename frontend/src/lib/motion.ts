@@ -27,11 +27,14 @@ export const staggerChildren: Variants = {
   show: { transition: { staggerChildren: 0.045, delayChildren: 0.04 } },
 };
 
-/** Page transitions used by the shell's AnimatePresence. */
+/**
+ * Page transitions used by the shell's AnimatePresence. No blur: a whole page
+ * drawn through a filter is what weak graphics feel most.
+ */
 export const page: Variants = {
-  initial: { opacity: 0, y: 12, filter: 'blur(6px)' },
-  enter: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { ...springSoft, opacity: fadeTween, filter: fadeTween } },
-  exit: { opacity: 0, y: -6, filter: 'blur(4px)', transition: { duration: 0.12, ease: [0.65, 0, 0.35, 1] } },
+  initial: { opacity: 0, y: 12 },
+  enter: { opacity: 1, y: 0, transition: { ...springSoft, opacity: fadeTween } },
+  exit: { opacity: 0, y: -6, transition: { duration: 0.12, ease: [0.65, 0, 0.35, 1] } },
 };
 
 /** Popovers and menus scale out of their anchor. */

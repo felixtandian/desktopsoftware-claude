@@ -4,17 +4,29 @@ Thanks for helping improve Windows All-in-One Utility.
 
 ## Setup
 
-Requirements: Windows 10/11, Rust (stable, `x86_64-pc-windows-msvc`), VS Build Tools with the Windows SDK. No Node.js or WebView2 is needed: the UI is native GPUI.
+Requirements: Windows 10/11, Rust (stable, `x86_64-pc-windows-msvc`), Node.js 20+,
+and VS Build Tools with the Windows SDK. The interface is a React frontend that a
+Tauri 2 shell loads into WebView2, so the web assets are built before the Rust side
+embeds them.
 
 ```powershell
-cargo build
+cd frontend; npm install; npm run build; cd ..
+cargo build --features custom-protocol
 ```
 
-Run the app in development:
+`custom-protocol` embeds the built frontend in the binary. Without it the window
+loads the Vite dev server at `localhost:5173` instead, which is how you want to
+work on the interface:
 
 ```powershell
-cargo run
+npm --prefix frontend run dev             # terminal A: Vite dev server
+cargo run -p windows-all-in-one-utility   # terminal B: opens the app against it
 ```
+
+The widgets (`utility-widgets.exe`) are a program of their own in a separate
+workspace under `vendor/smooth`, under a different licence. Build them from that
+folder with `cargo build --release -p smooth-shell`, and note every change there in
+`vendor/smooth/CHANGES.txt`. See [docs/widgets.md](docs/widgets.md).
 
 ## Before opening a pull request
 
@@ -24,7 +36,15 @@ All of these must pass locally (CI runs the same):
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run test
+npm --prefix frontend run build
 ```
+
+CI also checks that every tracked folder has a `README.txt` and that the links in
+the markdown files resolve, with `scripts/check-readmes.ps1` and
+`scripts/check-docs.ps1`.
 
 ## Conventions
 

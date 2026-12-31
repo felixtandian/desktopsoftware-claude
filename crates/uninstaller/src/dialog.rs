@@ -16,7 +16,8 @@ use windows_sys::core::HRESULT;
 
 use crate::system::wide;
 
-const TITLE: &str = "Uninstall Windows All-in-One Utility";
+use core_model::APP_NAME;
+
 const REMOVE: i32 = 100;
 const OPEN: i32 = 101;
 
@@ -40,7 +41,7 @@ struct Page {
 impl Page {
     fn new(head: &str, text: &str) -> Page {
         Page {
-            title: wide(TITLE),
+            title: wide(format!("Uninstall {APP_NAME}")),
             head: wide(head),
             text: wide(text),
         }
@@ -77,7 +78,7 @@ pub enum Answer {
 /// Asks before anything happens. Enter and Escape both cancel.
 pub fn ask(icon: &Icon, folder: &Path, portable: bool) -> Answer {
     let text = "The app, its widgets and its updater are removed. The Windows taskbar, your lock screen picture and your monitor colours come back.\n\nWhat you changed in Windows with the app stays as it is, such as removed apps, startup programs and services. To undo some of it, open the app first and look under Activity.";
-    let page = Page::new("Remove Windows All-in-One Utility from this PC?", text);
+    let page = Page::new(&format!("Remove {APP_NAME} from this PC?"), text);
     let tick = wide(if portable {
         "Also remove its data folder: settings, history and quarantined files"
     } else {

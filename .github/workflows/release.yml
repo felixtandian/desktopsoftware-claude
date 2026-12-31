@@ -80,7 +80,7 @@ jobs:
       - name: Install NSIS
         shell: pwsh
         run: |
-          choco install nsis -y --no-progress
+          choco install nsis --version=3.11.0 -y --no-progress
           # Chocolatey's NSIS package doesn't put makensis on PATH.
           "${env:ProgramFiles(x86)}\NSIS" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
@@ -127,6 +127,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          # v1.6.2-beta.1: only for those who chose Beta under updates, and never "latest".
+          prerelease: ${{ contains(env.RELEASE_TAG, '-') }}
+          make_latest: ${{ !contains(env.RELEASE_TAG, '-') }}
           name: Windows All-in-One Utility ${{ env.RELEASE_TAG }}
           body_path: dist/RELEASE_NOTES.md
           generate_release_notes: true

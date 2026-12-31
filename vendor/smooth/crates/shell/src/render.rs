@@ -514,7 +514,53 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.net.scanning = name == "wifi-refreshing";
             What::Quick(Quick::Wifi)
         }
-        "bluetooth" => What::Quick(Quick::Bluetooth),
+        // Utility: a PC with a cable, without Wi-Fi and with it.
+        "network" | "network-wifi-off" | "network-tile" => {
+            (st.net.name, st.net.wireless, st.net.online) = ("Ethernet".into(), false, true);
+            st.net.wifi = (name == "network-wifi-off").then_some(false);
+            st.net.bluetooth = None;
+            What::Quick(if name == "network-tile" { Quick::Main } else { Quick::Wifi })
+        }
+        // Utility: what can be connected, what is being asked and what did not work; and a PC without an adapter.
+        "bluetooth" | "bluetooth-none" => {
+            use smooth_core::bluetooth::{Bluetooth, DeviceKind::*};
+            let d = |container, name: &str, kind, connected, battery, audio| Bluetooth { container, name: name.into(), kind, connected, battery, audio };
+            st.net.devices = vec![
+                d(1, "WH-1000XM5", Headphones, true, Some(80), true),
+                d(2, "Galaxy Buds", Headphones, false, None, true),
+                d(3, "JBL Flip", Speaker, false, None, true),
+                d(4, "MX Master 3S", Mouse, true, Some(55), false),
+            ];
+            st.net.asked = vec![os::net::Asked { device: 2, connect: true, failed: false }, os::net::Asked { device: 3, connect: true, failed: true }];
+            st.net.bluetooth = (name == "bluetooth").then_some(true);
+            What::Quick(Quick::Bluetooth)
+        }
+        "displays" | "displays-one" => {
+            st.displays = if name == "displays" { (Some(os::displays::Show::Extend), 2) } else { (Some(os::displays::Show::First), 1) };
+            What::Quick(Quick::Displays)
+        }
+        "tray-folded" => {
+            tray(st);
+            st.cfg.bar.tray_folded = true;
+            What::Quick(Quick::Main)
+        }
+        // Utility: the pill is switched off, and the clock opens its own.
+        "day-alone" => {
+            st.cfg.bar.show_pill = false;
+            What::Day
+        }
+        "bar-gpu" => {
+            st.cfg.bar.order = vec![Island::Cpu, Island::Gpu, Island::Pill, Island::Apps, Island::Memory, Island::Status];
+            return Some(vec![]);
+        }
+        "bar-edges" => {
+            st.cfg.bar.at_edges = true;
+            st.cfg.bar.order = vec![Island::Disk, Island::Memory, Island::Pill, Island::Apps, Island::TaskManager, Island::Status];
+            st.cfg.bar.gauges = smooth_core::config::Gauge::ALL.to_vec();
+            st.stats.gpus = vec![os::stats::Gpu { id: 1, name: String::new(), load: 0.62, used: 0, total: 0, celsius: None }];
+            st.code = None;
+            return Some(vec![]);
+        }
         "mixer" | "mixer-empty" => {
             st.mixer = true;
             if name == "mixer-empty" {
@@ -536,6 +582,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 st.line.demo(st.notes.iter().take(2).cloned());
             }
             st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            What::Note
+        }
+        // Utility: one with much to say, on the island at the top and in the pill.
+        "note-long" | "pill-long" => {
+            let mut n = st.notes[0].clone();
+            n.body = "The train at 18:04 is cancelled today. The next one leaves at 18:34 from platform 7 and stops at every station, so I will be home around eight. Can you take the cake out of the oven at half past six, please?".into();
+            st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
+            if name == "pill-long" {
+                (st.code, st.shot, st.timer) = (None, None, None);
+                st.cfg.alerts.island = false;
+                st.said_more = crate::views::bar::said_more(st, &smooth_compose::Gfx::fonts().unwrap());
+                return Some(vec![]);
+            }
             What::Note
         }
         "widget-batteries" => What::Widget(Island::Batteries),
@@ -1246,6 +1305,11 @@ fn computer(st: &mut State) {
             cpu,
             memory: mb << 20,
             disk,
+            gpu: match file {
+                "explorer" => 0.03,
+                "write" => 0.27,
+                _ => 0.0,
+            },
             suspended: file == "hh",
             efficient: file == "write",
             fixed: std::sync::Arc::new(os::procs::Fixed { exe: format!(r"C:\Windows\{file}.exe"), user: "Ada".into(), description: description.into(), arch: "x64" }),
@@ -1525,13 +1589,15 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
         down: 1.4e6,
         up: 9.2e4,
+        gpus: vec![os::stats::Gpu { id: 1, name: "NVIDIA GeForce RTX 4070".into(), load: 0.37, used: 5 * GB, total: 12 * GB, celsius: Some(54.0) }],
         ..Default::default()
     };
+    (0..60).for_each(|i| st.graphics.next([(1, 0.22 + 0.2 * (i as f32 * 0.21).sin().abs())].into_iter(), 60));
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
         .iter()
-        .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, memory: p.2 << 20, ..Default::default() })
+        .map(|p| os::stats::Process { exe: format!(r"C:\Windows\{}.exe", p.0), cpu: p.1, gpu: p.1 * 1.8, memory: p.2 << 20, ..Default::default() })
         .collect();
     computer(&mut st);
     let utc = os::util::now();
@@ -1652,5 +1718,14 @@ mod tests {
         for (label, what) in [("Lock", Session::Lock), ("Sleep", Session::Sleep), ("Sign out", Session::SignOut), ("Restart", Session::Restart), ("Shut down", Session::ShutDown)] {
             assert!(matches!(click(&gfx, &st, &menu, label), Act::Session(s) if s == what), "{label}");
         }
+        // Utility: a tile of a PC without Wi-Fi and Bluetooth stays in the panel. To Windows' settings leads only the button for them.
+        let mut st = st;
+        (st.net.name, st.net.wireless, st.net.online, st.net.wifi, st.net.bluetooth) = ("Ethernet".into(), false, true, None, None);
+        let (main, net) = (What::Quick(Quick::Main), What::Quick(Quick::Wifi));
+        assert!(matches!(click(&gfx, &st, &main, "Network: Ethernet"), Act::Open(w) if w == net));
+        assert!(matches!(click(&gfx, &st, &main, "Bluetooth: Not available"), Act::Open(What::Quick(Quick::Bluetooth))));
+        assert!(matches!(click(&gfx, &st, &net, "Network settings"), Act::Url(u) if u == "ms-settings:network"));
+        st.net.wifi = Some(false);
+        assert!(matches!(click(&gfx, &st, &main, "Network: Ethernet"), Act::Open(w) if w == net));
     }
 }

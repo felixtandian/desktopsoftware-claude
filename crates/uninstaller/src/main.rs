@@ -40,6 +40,7 @@ fn main() {
     }
     let silent = arguments.iter().any(|argument| argument == SILENT);
     let Some(folder) = after(FROM).map(PathBuf::from) else {
+        clean_up(&std::env::temp_dir());
         let started = own_folder().is_some_and(|folder| start_copy(&folder, silent));
         if !started {
             dialog::tell(
@@ -54,7 +55,6 @@ fn main() {
         system::wait_for(pid);
     }
     let done = uninstall(&folder, silent);
-    leave();
     std::process::exit(i32::from(!done));
 }
 
@@ -96,27 +96,28 @@ fn start_copy(folder: &Path, silent: bool) -> bool {
 
 const TEMP_NAME: &str = "utility-uninstall-";
 
-/// Deletes the copy in the temp folder a moment after it has ended. Only a
-/// folder that was made by [`start_copy`].
-fn leave() {
-    let Some(folder) = own_folder() else { return };
-    let Some(name) = folder.file_name().map(|name| name.to_string_lossy()) else {
+/// Removes the copies that earlier runs have left in the temp folder. A program
+/// can't delete itself while it runs, and the ways around that are those of
+/// malware, so the last copy stays there until the next run or until Windows
+/// cleans the folder.
+fn clean_up(temp: &Path) {
+    let ours = |name: &str| {
+        name.strip_prefix(TEMP_NAME).is_some_and(|rest| {
+            !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-')
+        })
+    };
+    let Ok(entries) = std::fs::read_dir(temp) else {
         return;
     };
-    let ours = name.strip_prefix(TEMP_NAME).is_some_and(|rest| {
-        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit() || c == '-')
-    });
-    let (Some(parent), true) = (folder.parent(), ours) else {
-        return;
-    };
-    // The name has only letters, digits and dashes, and the path isn't part
-    // of the command. The ping waits two seconds.
-    let _ = std::env::set_current_dir(parent);
-    let _ = core_system::os::hidden_command("cmd.exe")
-        .args(["/D", "/C"])
-        .arg(format!("ping -n 3 127.0.0.1 >nul & rd /S /Q {name}"))
-        .current_dir(parent)
-        .spawn();
+    for entry in entries.flatten() {
+        // Only a real folder with nothing but the copy in it.
+        let real = entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if real && ours(&entry.file_name().to_string_lossy()) {
+            // Fails while that one still runs.
+            let _ = std::fs::remove_file(entry.path().join(UNINSTALLER_EXE));
+            let _ = std::fs::remove_dir(entry.path());
+        }
+    }
 }
 
 /// True if it is gone.
@@ -181,7 +182,7 @@ fn uninstall(folder: &Path, silent: bool) -> bool {
             text.extend(report.notes);
             dialog::tell(
                 &icon,
-                "Windows All-in-One Utility is uninstalled",
+                &format!("{} is uninstalled", core_model::APP_NAME),
                 &text.join("\n\n"),
             );
             true

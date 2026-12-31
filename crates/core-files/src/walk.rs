@@ -11,7 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::{is_reparse_point, unix_ms};
+use crate::{is_passed_by, unix_ms};
 
 /// A regular file found by [`walk_files`].
 #[derive(Debug, Clone)]
@@ -75,7 +75,7 @@ fn walk_dir<'s>(scope: &rayon::Scope<'s>, dir: PathBuf, ctx: &'s Ctx<'s>) {
             ctx.stats.skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         };
-        if is_reparse_point(&meta) {
+        if is_passed_by(&meta) {
             ctx.stats.skipped.fetch_add(1, Ordering::Relaxed);
             continue;
         }

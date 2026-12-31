@@ -1,11 +1,13 @@
 import { ExternalLink, Laptop, Monitor, Search } from 'lucide-react';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
+import { HIGHLIGHTS } from '../../data/highlights';
 import { openLink } from '../../lib/links';
 import { useWidgetsStore } from '../../stores/widgetsStore';
 import type { WidgetOptions, WidgetStatus } from '../../types/widgets';
 import { Button } from '../ui/Button';
 import { GlassCard } from '../ui/GlassCard';
+import { NewSpot } from '../ui/NewMark';
 import { ACTIVITIES, ISLANDS, isShown, partsFor } from './catalog';
 import { KEYS, MOUSE, TOOLS } from './features';
 import type { Tool } from './features';
@@ -16,17 +18,18 @@ import { WidgetTile } from './WidgetTile';
 const SOURCE = 'https://github.com/rafatahmed210907/desktopsoftware-claude/tree/main/vendor/smooth';
 
 /** One thing the widgets can do. */
-function Feature({ icon: Icon, name, what, state }: Pick<Tool, 'icon' | 'name' | 'what'> & { state?: { on: boolean; text: string } }) {
-  return (
-    <li className="flex items-start gap-3 rounded-[14px] p-3" style={{ background: 'var(--surface-sunken)' }}>
+function Feature({ icon: Icon, name, what, state, fresh }: Pick<Tool, 'icon' | 'name' | 'what'> & { state?: { on: boolean; text: string }; fresh?: string | undefined }) {
+  const content = (
+    <div className="flex h-full items-start gap-3 rounded-[14px] p-3" style={{ background: 'var(--surface-sunken)' }}>
       <Icon size={17} className="mt-0.5 shrink-0 text-accent" aria-hidden />
       <span className="min-w-0">
         <span className="block text-[13px] font-medium text-text">{name}</span>
         <span className="block text-[11.5px] leading-snug text-muted">{what}</span>
         {state && <span className={state.on ? 'mt-1 block text-[11.5px] font-medium text-accent' : 'mt-1 block text-[11.5px] text-faint'}>{state.text}</span>}
       </span>
-    </li>
+    </div>
   );
+  return <li><NewSpot id={fresh} className="h-full">{content}</NewSpot></li>;
 }
 
 const GRID = 'grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4';
@@ -96,7 +99,7 @@ function Inside({ status, options }: { status: WidgetStatus; options: WidgetOpti
       {tools.length + islands.length + activities.length + panels.length + keys.length + mouse.length === 0 && (
         <GlassCard><p className="py-6 text-center text-[13px] text-muted">Nothing matches “{query.trim()}”.</p></GlassCard>
       )}
-      {card(tools.length, 'Tools in quick settings', 'Click the network or sound symbols on the bar, or press Win + A.', <ul className={GRID}>{tools.map(({ name, what, icon }) => <Feature key={name} name={name} what={what} icon={icon} />)}</ul>)}
+      {card(tools.length, 'Tools in quick settings', 'Click the network or sound symbols on the bar, or press Win + A.', <ul className={GRID}>{tools.map(({ name, what, icon }) => <Feature key={name} name={name} what={what} icon={icon} fresh={HIGHLIGHTS.find((item) => item.view === 'widgetInside' && item.title === name)?.id} />)}</ul>)}
       {card(islands.length, 'Widgets for the bar', 'A click on one shows more.', (
         <ul className={GRID}>
           {islands.map(({ id, label, hint, icon, fixed }) => {

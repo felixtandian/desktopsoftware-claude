@@ -126,6 +126,19 @@ pub struct ReleaseAsset {
     pub browser_download_url: String,
 }
 
+/// How the files of a release for this kind of processor end: the setup and the
+/// zip. The other kinds have no "portable" and no "-setup.exe" at the end,
+/// because versions up to 1.6.1 take the first file that has them.
+const ENDINGS: (&str, &str) = endings(std::env::consts::ARCH);
+
+const fn endings(arch: &str) -> (&'static str, &'static str) {
+    match arch.as_bytes() {
+        b"x86" => ("-setup-x86.exe", "-x86.zip"),
+        b"aarch64" => ("-setup-arm64.exe", "-arm64.zip"),
+        _ => ("-setup.exe", "-portable.zip"),
+    }
+}
+
 /// Picks the newest release allowed by the channel and current version.
 pub fn check(
     source: &dyn ReleaseSource,
@@ -144,13 +157,8 @@ pub fn check(
         if version <= current {
             continue;
         }
-        // Prefer a portable .zip asset; never fall back to an unverifiable one.
-        let Some(asset) = release
-            .assets
-            .iter()
-            .find(|a| a.name.ends_with(".zip") && a.name.contains("portable"))
-            .or_else(|| release.assets.iter().find(|a| a.name.ends_with(".zip")))
-        else {
+        // Never one for another processor.
+        let Some(asset) = release.assets.iter().find(|a| a.name.ends_with(ENDINGS.1)) else {
             continue;
         };
         let asset_url = asset.browser_download_url.clone();
@@ -169,7 +177,7 @@ pub fn check(
         let installer = release
             .assets
             .iter()
-            .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+            .find(|a| a.name.to_ascii_lowercase().ends_with(ENDINGS.0))
             .map(|a| UpdateAsset {
                 name: a.name.clone(),
                 size: a.size,
@@ -330,7 +338,7 @@ mod tests {
             prerelease,
             draft: false,
             assets: vec![ReleaseAsset {
-                name: "utility-portable-v1.zip".into(),
+                name: "windows-all-in-one-utility-1.0.0-portable.zip".into(),
                 size: 123,
                 browser_download_url: "https://example.invalid/asset.zip".into(),
             }],
@@ -364,6 +372,30 @@ mod tests {
     }
 
     #[test]
+    fn a_beta_goes_only_to_those_who_chose_it_and_ends_with_the_release() {
+        let beta = StaticSource(vec![release("v1.6.2-beta.1", true)]);
+        assert!(
+            check(&beta, "1.6.1", UpdateChannel::Stable)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            check(&beta, "1.6.1", UpdateChannel::Beta)
+                .unwrap()
+                .is_some()
+        );
+
+        let done = StaticSource(vec![
+            release("v1.6.2", false),
+            release("v1.6.2-beta.2", true),
+        ]);
+        for channel in [UpdateChannel::Stable, UpdateChannel::Beta] {
+            let found = check(&done, "1.6.2-beta.1", channel).unwrap().unwrap();
+            assert_eq!(found.version, "1.6.2");
+        }
+    }
+
+    #[test]
     fn beta_channel_also_sees_newer_stable_releases() {
         let source = StaticSource(vec![release("v0.2.0-beta", true), release("v0.3.0", false)]);
         assert_eq!(
@@ -391,6 +423,30 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(found.installer.unwrap().size, 9);
+    }
+
+    #[test]
+    fn every_processor_gets_its_own_files() {
+        let names = [
+            "app-1.6.2-arm64.zip",
+            "app-1.6.2-portable.zip",
+            "app-1.6.2-setup-arm64.exe",
+            "app-1.6.2-setup-x86.exe",
+            "app-1.6.2-setup.exe",
+            "app-1.6.2-x86.zip",
+        ];
+        for arch in ["x86_64", "x86", "aarch64"] {
+            let (setup, zip) = endings(arch);
+            for ending in [setup, zip] {
+                assert_eq!(
+                    names.iter().filter(|name| name.ends_with(ending)).count(),
+                    1
+                );
+            }
+        }
+        // What 1.6.1 and older look for finds only those for x64.
+        let old = |name: &&&str| name.contains("portable") || name.ends_with("-setup.exe");
+        assert_eq!(names.iter().filter(old).count(), 2);
     }
 
     #[test]

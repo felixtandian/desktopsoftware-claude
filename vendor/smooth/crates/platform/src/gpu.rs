@@ -124,6 +124,10 @@ impl Cards {
             })
             .collect()
     }
+    /// Utility: how much of any card each process uses.
+    pub fn programs(&self) -> std::collections::HashMap<u32, f32> {
+        self.load.programs()
+    }
     /// How much of the card that is shown some processes use.
     pub fn program(&self, pids: &[u32]) -> f32 {
         self.shown.map_or(0.0, |c| self.load.program(c, pids))

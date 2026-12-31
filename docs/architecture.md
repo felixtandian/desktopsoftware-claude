@@ -2,41 +2,59 @@
 
 ## Overview
 
-Windows All-in-One Utility is a lightweight native desktop app written in **Rust**:
-a **GPUI** UI (the GPU-accelerated framework from [Zed](https://zed.dev), rendering
-with Direct3D 11) on top of a plain Rust service layer. There is no WebView, no
-JavaScript runtime and no bundled browser engine.
+Windows All-in-One Utility is a desktop app for Windows written in **Rust**, with a
+**[Tauri 2](https://tauri.app/)** shell: the window hosts WebView2, which loads the
+React 19 interface built from `frontend/`, and every privileged action crosses into
+Rust as a Tauri command. The window is frameless (`decorations: false`,
+`transparent: true`) over a native Mica/Acrylic backdrop, so the custom title bar in
+the frontend owns dragging and the caption buttons.
 
 ```
-┌──────────────────────── GPUI window (D3D11) ─────────────────────────┐
-│  crates/app/src/ui   UtilityApp entity (views, theme, text field)     │
-│  observers on globals ── entity input handlers ── cx.listener(...)   │
-└───────────────────────────────┬───────────────────────────────────────┘
-                                │  plain Rust calls (no IPC boundary)
-┌───────────────────────────────▼──────────────────────────────────────┐
-│  Rust services (crates/app)                                           │
-│  ipc/commands.rs ── settings.rs ── logging.rs ── telemetry.rs         │
-│  core-metrics, core-storage, core-cleaner, core-system,               │
-│  core-debloat, core-update as workspace crates                        │
-│  metrics sampler thread ── SQLite writer thread ── event channels    │
-└──────────────────────────────────────────────────────────────────────┘
+┌──────────────── Tauri window (WebView2, frameless) ─────────────────┐
+│  frontend/  React 19 + Vite + Tailwind 4, a view per feature        │
+│  no filesystem, shell or network capability; CSP pinned to 'self'   │
+└──────────────────────────────┬──────────────────────────────────────┘
+                               │  invoke(...) → #[tauri::command]
+┌──────────────────────────────▼──────────────────────────────────────┐
+│  Rust shell and services (crates/app)                               │
+│  ipc/ ── settings.rs ── audit.rs ── telemetry.rs ── tray.rs ── jobs │
+│  core-metrics, core-storage, core-cleaner, core-system,             │
+│  core-debloat, core-files, core-process, core-drivers,              │
+│  core-update, core-widgets, core-color as workspace crates          │
+│  metrics sampler thread ── SQLite writer thread ── event channels   │
+└─────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Process model
 
-- **Single window:** the app opens one resizable window; no tray or second process.
-- **Least privilege:** no `requireAdministrator` manifest. Sensitive operations that
-  need elevation will run in a separate elevated helper that re-validates the request.
-- **Threads:** the UI thread never blocks. Long work (sampling, disk scans, SQLite)
-  runs on dedicated threads or the GPUI background executor and hands results back
-  over `async_channel`, which the foreground consumes in a spawned task.
+- **Main window and tray:** one resizable window plus a tray icon, and the
+  performance overlay windows when the overlay is on. A single-instance guard
+  reopens the existing window instead of starting a second copy.
+- **Programs of their own:** the widgets (`utility-widgets.exe`, `vendor/smooth`,
+  under a different licence), Utility Updater (`utility-updater.exe`) and the
+  uninstaller are separate executables, not threads of the app. See
+  [widgets.md](widgets.md) and [utility-updater.md](utility-updater.md).
+- **Least privilege:** no `requireAdministrator` manifest. Operations that need
+  administrator rights are marked and fail with a readable error when the app does
+  not have them. There is no separate helper: the app can restart itself as
+  administrator, and Windows asks for permission first.
+- **Threads:** the WebView2 renderer never waits on Windows calls. Long work
+  (sampling, disk scans, SQLite, driver queries) runs on dedicated threads or the
+  async runtime and reports back over channels and Tauri events.
 
 ## UI/service contract
 
-The views hold a `Services` handle (`crates/app/src/lib.rs`) and call service
-functions directly — `ipc/` is a module of ordinary functions, not a wire protocol.
-Because the UI is in-process, there is nothing a compromised renderer could reach:
-the code that draws pixels is the same Rust code that touches the filesystem.
+The frontend reaches Windows only through the commands registered in
+`crates/app/src/lib.rs` and implemented under `crates/app/src/ipc/`. Arguments from
+the interface are untrusted: commands validate every path, plan id and confirmation,
+and no string from the UI becomes a raw command line.
+
+What the renderer is allowed to do is pinned down in `crates/app/capabilities/`: it
+holds `core:default` plus the handful of window permissions the custom title bar
+needs (minimise, maximise, close, start dragging) and nothing else — no filesystem,
+shell or HTTP plugin is exposed to JavaScript. The content security policy in
+`crates/app/tauri.conf.json` keeps scripts, styles and fonts to `'self'` and
+connections to the IPC endpoint, and devtools are off in the shipped configuration.
 
 ## Hardware providers
 
@@ -64,8 +82,10 @@ No missing sensor is ever rendered as `0`:
 
 ## Security posture
 
-- No WebView or scripting engine: the attack surface is the Rust process itself.
-- No shell, filesystem or network access is exposed to any interpreted layer.
+- The renderer is treated as untrusted: it holds no filesystem, shell or network
+  capability, and the only way out of it is a validated command in `ipc/`.
+- A release build embeds `frontend/dist` in the executable (`custom-protocol`), so
+  the interface is not loaded from disk or the network at runtime.
 - Update packages verified by minisign signature over `SHA256SUMS` plus SHA-256.
 
 See [threat-model.md](threat-model.md) and [permissions.md](permissions.md).

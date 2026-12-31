@@ -6,6 +6,106 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.2] - 2026-12-31
+
+Hotfix for 1.6.1, and a huge debloat of the app itself: it is much more lightweight now, with lots of fixes for its use of memory
+(RAM). In our tests the app with both overlays on went from 158 MB in the tray to 3 MB, the widgets at rest from 20 MB to 9 MB, and the
+window on the page of the widgets from 306 MB to 182 MB.
+
+### Changed
+
+- **Lighter on every PC**, above all on laptops and older ones. Nothing was taken away for it:
+  - *Window glass* is for the programs of Windows now. Until 1.6.1 every program had it, although only 2 to 3 % showed
+    through, and Windows had to draw each of them as something see-through. If you want it for all of them, choose *All apps* under
+    Widgets > Window glass.
+  - Glass that lies under a solid colour, such as the bar beside a maximised window, is no longer blurred behind it.
+  - The bars of the music move in steps, and a long title passes by twice and then rests. Both kept the screen busy for as long as
+    a song was there.
+  - With battery saver, or when you use the PC from another one, the widgets take a still picture for their glass and the bars of the
+    music stand still.
+  - What Windows does not tell of is looked at less often, and hardly at all while the display is off or the PC is locked.
+  - **The performance overlay and the keys on the screen are drawn by the app itself.** They were a small web page, and for it the
+    browser engine of Windows (WebView2), over 100 MB, stayed for as long as one of the two was on. Now it is there only while
+    the window of the app is open. They look the same, and are no larger than what they show.
+  - The browser engine goes ten seconds after you close the window to the tray, not after three minutes.
+  - The library of NVIDIA is loaded only while something shows its values. It took
+    more than half of what the app needed at rest, and never goes again once it is there.
+  - The window of the app needs less while it is open: the previews of the widgets are kept once and in the size they are shown in,
+    and the browser engine clears up sooner. On the page of the widgets that is some 120 MB less.
+  - The widgets clean up after themselves also while a panel is open. Start with all apps left some 15 MB behind that nobody needed.
+  - What is left over from the start of the app and the widgets is given back to Windows once they rest.
+  - The cards in the app have no blur of their own any more. Nobody could see it, as they lie on a soft background.
+  - The app writes its history to the disk once a minute, not every second.
+  - On laptops the graphics card is not asked for its values while nobody looks at them, so that it can sleep.
+  - The app lets go of the last disk scan when you leave its page.
+- **Cleaning is much faster** with large files: they are moved without being read first. The number on the dashboard comes
+  one folder after the other, so an old hard disk is not busy for minutes.
+- The part for drivers is called **Driver Updater**. Its old name is also the name of a program by another company.
+
+### Fixed
+
+- The task manager showed the memory of the browser engine as if it was that of the app. It has a line of its own now, below the app.
+- **The colours of a wallpaper that moves stayed** after you had quit Wallpaper Engine or Lively, until the next start. The widgets
+  look now whether such a wallpaper comes, changes or goes, and whether a slideshow of Windows has gone on.
+- **The settings of the widgets stay open** until you close them. A click on the bar or another panel took them away.
+- **The motion island** has the colour of the app when a window fills the screen, as the bar does. It kept that of the wallpaper.
+- **Dropping one app onto another in Start** made a folder at once, also by mistake. Now you hold it there until you see the folder.
+- **The clock opens its own panel**, the calendar with your notifications, right above it. With the greeting pill switched off
+  it opened the panel of that, in another place. A small house in it leads to the music, the timer, what you kept and your to-dos.
+- **Bluetooth headphones and speakers** can be connected and disconnected in quick settings. The list only showed them. Without
+  a Bluetooth adapter it says so and no longer leads to the settings of Windows.
+- **False alarms of antivirus programs.** Eight readers went through all of the code for what makes scanners look twice. There
+  was nothing harmful in it, but some things were done in ways that malware uses, too, and are gone:
+  - Setup no longer starts hidden commands to see whether the app is running, and starts nothing at all on a first install.
+  - The uninstaller no longer deletes itself with a hidden command.
+  - The task manager can no longer write the memory of a program to a file. That of Windows still can.
+  - The widgets no longer contain the updater of the original, which was switched off, and no longer look into the settings of browsers
+    to place a window.
+  - PowerShell is started with the rules Windows has for it.
+  - All programs say who made them and that they start without administrator rights.
+- **Turn off telemetry** in Debloat also stopped Microsoft Defender from sending suspicious files and switched off error reports, without
+  saying so. It does neither any more. If you have used it, take it back once and apply it again.
+- **The widgets, the updater and the uninstaller** did not start on a PC without the runtime of Visual C++. They bring it along now.
+- Safer while the app runs as administrator: updates are installed with the rights of the user, the tools of Windows are started from the
+  folder of Windows, and a changed note in quarantine cannot reach files elsewhere.
+- **Notifications in the motion island** lost their last letters, even with two words.
+- **Quick settings vanished a second after they opened** on some laptops: only a strip at the height of the bar was
+  left until the next click. The same could happen to every panel that grows out of the bar.
+- **Network and Bluetooth in quick settings** closed the whole panel, or claimed to be on, on a PC without Wi-Fi or Bluetooth. Network
+  now opens a page that shows the connection.
+- **One error on a page emptied the whole window**, with its close button gone, too. Now only that page says so, and you can try again.
+- **OneDrive** is in the disk scan. Its folders look like links to other places and were left out. Files that are only online still are: they
+  take no room, and nothing is downloaded.
+- The Quarantine page no longer freezes the window after a large clean.
+- **Windows 10**, which was treated as a poor relation of Windows 11:
+  - The widgets have the typeface of Windows 10 instead of whatever came first, and the icon for memory is no longer an empty box.
+  - The bar and the panels no longer start with a black background, and the idle screen no longer uses glass that Windows 10 cannot draw.
+  - The window of the app is there at once in its own colour. It was an empty, see-through frame until the page had loaded, and had a tint
+    with nothing behind it.
+  - Debloat offers only what Windows 10 has. Some fourteen tweaks for Windows 11 turned green and did nothing. *News and interests* has
+    the right switch now.
+  - *Mica* and *Live* glass are not offered where they cannot be shown. The background of the app holds still.
+  - Setup says so when Microsoft's WebView2 is missing, and opens the page for it.
+
+### Added
+
+- **A widget for the graphics card** on the bar: its load with a small graph. A click shows its memory, its temperature and the
+  programs that use it the most.
+- **Which programs use the graphics card** in the task manager of the widgets, under Processes, Details and Users.
+- **Drag a file over an app on the bar** and its window comes to the front after a moment, so that you can drop it right there. With
+  several windows you choose one by its picture. Dropped on the app itself, the file opens with it.
+- **The changelog leads to what is new.** *Go there* opens the page and lights the option up, each time you click it.
+- **Long notifications open by themselves**, so that you can read all of the text: in the pill, at the top of the screen and in the
+  motion island. They also stay a little longer. The switch is under Widgets > Notifications.
+- **Displays in quick settings**: this screen only, the same on both, more room, or only the other one, as with Win + P. Casting
+  to a TV is there, too.
+- **Widgets at the edges**: the apps and the greeting stay in the middle, the rest of the bar goes to the left and the right edge.
+- **Earlier notifications in the motion island**: a tab with the last five, and the way to all of them.
+- **The task manager on the bar** can have a column for the graphics card, and you choose the columns and their order.
+- The icons of programs in the background can be folded in quick settings.
+- **New options glow after an update**: the section with their number, the page, and the option itself, until you point at it or use it.
+  You can switch that off in Settings.
+
 ## [1.6.1] - 2026-12-30
 
 ### Added
@@ -320,13 +420,13 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **More control over the background of the bar**: glass behind it while an app is
   maximised, while any window is open, always or never, and how strong it is. Also by
   right-clicking the bar.
-- **Program updates** in Driver Booster: compares your programs with a list of more
+- **Program updates** in Driver Updater: compares your programs with a list of more
   than 17,000 and updates them with one click. The comparison happens on your PC.
 - **Mouse, keyboard and controller software**: recognises devices of Logitech,
   Razer, Corsair, SteelSeries, ATK, MCHOSE, GameSir, 8BitDo and others, and says
   when a newer version is out. Makers that publish no version number are named as
   such, with a link to their page.
-- **Far more drivers** in Driver Booster: the scan now also asks Microsoft's catalog
+- **Far more drivers** in Driver Updater: the scan now also asks Microsoft's catalog
   of signed drivers (Realtek, AMD, Intel, MediaTek and many more), and shows newer
   drivers from NVIDIA, AMD and Intel with a link to the maker.
 
@@ -417,7 +517,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
   item, and can be stopped and started again.
 - Switches in Settings can be switched back, take effect at once and say when
   something fails. The metrics interval counts right away.
-- Driver Booster says when Windows Update couldn't be reached instead of "up to
+- Driver Updater says when Windows Update couldn't be reached instead of "up to
   date".
 - Removing a startup entry asks first and says when it fails.
 - Widgets: switching desktops no longer replays the opening animation; windows
@@ -446,7 +546,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - **All settings** of the widgets is a page of the app now, with a search over
   everything: language, font, clock, tint, search engine, notifications, AI
   limits, weather, calendars and more. It works while the widgets are off, too.
-- **The search bar finds more**: every option of Driver Booster, its fixes, game
+- **The search bar finds more**: every option of Driver Updater, its fixes, game
   components and devices, and every option of the widgets and of the app.
   Choosing one opens its page and lights it up.
 - **Glass behind the whole bar** in Widgets > Bar: while a window is maximised,
@@ -499,7 +599,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **Vendor drivers** in Driver Booster opens the vendor's page in your browser.
+- **Vendor drivers** in Driver Updater opens the vendor's page in your browser.
   In the installed app the button did nothing.
 - The preview of the widgets has the same accent colour as the widgets on the
   desktop. It was too dark with some wallpapers.
@@ -527,7 +627,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Widgets**, a third section next to Utility and Driver Booster: a floating
+- **Widgets**, a third section next to Utility and Driver Updater: a floating
   glass bar with live islands, a home panel, Start and search, quick settings,
   a clipboard list and a window switcher in place of the Windows ones. They are
   the open-source program [Smooth](https://github.com/fursonek/smooth), which
@@ -679,7 +779,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Changelog cards open and close when you click anywhere on their header.
-- Game components and Driver Booster's All devices are bento grids: one tile
+- Game components and Driver Updater's All devices are bento grids: one tile
   per group or device category, sized to fit together without gaps.
 
 - Debloat is now a bento grid: each category is a card with its whole list
@@ -702,7 +802,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 - The Debloat count no longer mixes tweaks and apps into one number of 275;
   it shows 116 tweaks and 159 removable apps.
 
-- The Utility and Driver Booster buttons in the collapsed sidebar no longer
+- The Utility and Driver Updater buttons in the collapsed sidebar no longer
   squash together, and the narrow rail no longer shows a scrollbar.
 
 ## [1.2.2] - 2026-12-20
@@ -727,7 +827,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The sidebar is now a tree: each group (Monitor, Storage, Clean,
-  Optimize, Activity; Driver Booster and Care) is a row with its own icon
+  Optimize, Activity; Driver Updater and Care) is a row with its own icon
   that expands to show its pages on a connecting line. The group with the
   current page opens by itself, and the current page has a soft filled
   highlight.
@@ -736,7 +836,7 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Driver Booster, a second mode next to Utility with its own sidebar
+- Driver Updater, a second mode next to Utility with its own sidebar
   (switch at the top of the sidebar; each mode remembers its last page).
 - Driver scan: every device and its driver, checked against
   Microsoft-signed (WHQL) drivers from Windows Update, with Outdated,

@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use core_system::StartupManager;
+use core_system::package;
 use core_system::user_process::{self, UserProcess};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -94,7 +95,13 @@ pub struct Desktop {
 
 impl Desktop {
     pub fn new(program: PathBuf) -> Result<Self, WidgetError> {
-        let local = imp::local_app_data()
+        let own = if core_model::STORE {
+            package::folder()
+        } else {
+            None
+        };
+        let local = own
+            .or_else(imp::local_app_data)
             .ok_or_else(|| desktop_error("couldn't find your AppData folder"))?;
         Ok(Self {
             program,
@@ -172,8 +179,7 @@ impl Desktop {
             trial: running.is_some_and(|(_, mode)| mode == Mode::Trial),
             transparency: core_system::os::transparency(),
             taskbar_hidden: self.taskbar_hidden(),
-            start_with_windows: StartupManager::new().user_entry_enabled(STARTUP_NAME)
-                == Some(true),
+            start_with_windows: entry() == Some(true),
             tray_icons: options::tray_icons(&self.settings_file()),
             lock_screen: crate::lock::source(),
             screens: crate::screens::list(),
@@ -303,14 +309,18 @@ impl Desktop {
         !traces.iter().any(|path| path.exists())
     }
 
+    /// Whether they could be turned on here, and nobody has decided yet.
+    pub fn is_first(&self) -> bool {
+        support() == Support::Full
+            && self.program.is_file()
+            && self.running().is_none()
+            && self.is_new()
+    }
+
     /// For the first start of a new installation: they are on unless the user
     /// decides otherwise. Only where they work fully. False: nothing was done.
     pub fn turn_on_first(&self) -> Result<bool, WidgetError> {
-        if support() != Support::Full
-            || !self.program.is_file()
-            || self.running().is_some()
-            || !self.is_new()
-        {
+        if !self.is_first() {
             return Ok(false);
         }
         self.turn_on(Mode::Full).map(|()| true)
@@ -342,7 +352,7 @@ impl Desktop {
     /// Has Windows start them at sign-in, unless the user said no to that.
     fn come_back(&self) -> Result<(), WidgetError> {
         let removed = self.data.join(SET_UP_NOTE).exists();
-        match StartupManager::new().user_entry_enabled(STARTUP_NAME) {
+        match entry() {
             Some(false) => Ok(()),
             None if removed => Ok(()),
             _ => self.set_start_with_windows(true),
@@ -351,6 +361,9 @@ impl Desktop {
 
     /// Entries from before 1.5.2 start the widgets whether they were on or not.
     fn update_entry(&self) -> Result<(), WidgetError> {
+        if core_model::STORE {
+            return Ok(());
+        }
         let startup = StartupManager::new();
         let old = format!("\"{}\"", self.program.display());
         match startup.user_entry_command(STARTUP_NAME) {
@@ -373,17 +386,11 @@ impl Desktop {
         let on = self
             .running()
             .is_some_and(|(pid, mode)| mode == Mode::Full && self.is_current(pid));
-        if !on
-            || StartupManager::new()
-                .user_entry_enabled(STARTUP_NAME)
-                .is_some()
-        {
+        if !on || entry().is_some() {
             return Ok(false);
         }
         self.come_back()?;
-        Ok(StartupManager::new()
-            .user_entry_enabled(STARTUP_NAME)
-            .is_some())
+        Ok(entry().is_some())
     }
 
     /// Whether they are to be there after signing in: they were on, and
@@ -397,7 +404,7 @@ impl Desktop {
     /// widgets are started from here as soon as there is a desktop. The entry
     /// stays; the program does nothing when it is there already.
     pub fn come_up(&self) -> Result<bool, WidgetError> {
-        let wanted = || self.comes_back(StartupManager::new().user_entry_enabled(STARTUP_NAME));
+        let wanted = || self.comes_back(entry());
         if !wanted() || support() == Support::None {
             return Ok(false);
         }
@@ -552,7 +559,6 @@ impl Desktop {
     /// Whether Windows starts them at sign-in, if they were on. Turning it off keeps the entry
     /// and only marks it disabled, as Task Manager does.
     pub fn set_start_with_windows(&self, on: bool) -> Result<(), WidgetError> {
-        let startup = StartupManager::new();
         let result = if on {
             self.check()?;
             // They come back if they were on. Without the note they would come
@@ -562,13 +568,24 @@ impl Desktop {
             }
             let _ = std::fs::create_dir_all(&self.data)
                 .and_then(|()| std::fs::write(self.data.join(SET_UP_NOTE), ""));
-            startup.add(STARTUP_NAME, &self.at_sign_in()).map(drop)
-        } else if startup.user_entry_enabled(STARTUP_NAME).is_some() {
-            startup.set_enabled(&format!("hkcu-run:{STARTUP_NAME}"), false)
-        } else {
+            if core_model::STORE {
+                package::set_starts(package::WIDGETS, true)
+            } else {
+                StartupManager::new()
+                    .add(STARTUP_NAME, &self.at_sign_in())
+                    .map(drop)
+                    .map_err(|error| error.to_string())
+            }
+        } else if entry().is_none() {
             Ok(())
+        } else if core_model::STORE {
+            package::set_starts(package::WIDGETS, false)
+        } else {
+            StartupManager::new()
+                .set_enabled(&format!("hkcu-run:{STARTUP_NAME}"), false)
+                .map_err(|error| error.to_string())
         };
-        result.map_err(|error| desktop_error(error.to_string()))
+        result.map_err(desktop_error)
     }
 
     /// At every start of the app: running widgets of an older version are
@@ -594,7 +611,7 @@ impl Desktop {
     /// lists stay. `cache` is the folder the download was kept in, and the
     /// sign that the app did it. True when there was something to remove.
     pub fn replace_downloaded(&self, cache: &Path) -> Result<bool, WidgetError> {
-        if !cache.join("smooth-0.5.0.exe").is_file() {
+        if core_model::STORE || !cache.join("smooth-0.5.0.exe").is_file() {
             return Ok(false);
         }
         self.check()?;
@@ -643,6 +660,16 @@ fn awake_of(here: &[String], off: &[String]) -> Vec<String> {
     let awake: Vec<String> = here.iter().filter(|k| off.contains(k)).cloned().collect();
     let all = awake.len() == here.len();
     awake.into_iter().skip(usize::from(all)).collect()
+}
+
+/// Whether Windows starts them at sign-in. `None`: there is no entry, or in the
+/// edition of the Microsoft Store nobody has said no to it.
+fn entry() -> Option<bool> {
+    if core_model::STORE {
+        package::starts(package::WIDGETS)
+    } else {
+        StartupManager::new().user_entry_enabled(STARTUP_NAME)
+    }
 }
 
 fn desktop_error(text: impl Into<String>) -> WidgetError {

@@ -15,7 +15,7 @@ use std::time::Instant;
 use core_model::{
     CpuSnapshot, DiskIoSnapshot, MemorySnapshot, Metric, NetworkSnapshot, SystemSnapshot,
 };
-use providers::{GpuProvider, default_gpu_provider, thermal};
+use providers::{GpuProvider, NoGpuProvider, default_gpu_provider, thermal};
 use sysinfo::{Disks, MINIMUM_CPU_UPDATE_INTERVAL, Networks, System};
 
 /// Milliseconds since the Unix epoch.
@@ -34,12 +34,32 @@ pub fn rate_per_sec(current: u64, previous: u64, elapsed_secs: f64) -> u64 {
     (((current - previous) as f64) / elapsed_secs).round() as u64
 }
 
+/// What is said of a graphics card that is left alone.
+fn resting_gpu() -> core_model::GpuSnapshot {
+    NoGpuProvider::new("Not asked while nobody looks, so that it can rest").sample()
+}
+
+/// How much the graphics card is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Graphics {
+    /// Nothing, so that it can sleep.
+    Nothing,
+    /// How busy it is, for the history. Windows knows that by itself.
+    Load,
+    /// All that the library of its maker says.
+    All,
+}
+
 /// Owns all sampling state. Not `Sync`; run it on one dedicated thread.
 pub struct Sampler {
     system: System,
     networks: Networks,
     disks: Disks,
-    gpu: Box<dyn GpuProvider>,
+    /// Let go while nobody looks: a card that is asked for its values cannot sleep.
+    gpu: Option<Box<dyn GpuProvider>>,
+    asked: Graphics,
+    /// There is a library of the maker of the card.
+    known: bool,
     cpu_clock: Option<providers::cpu_clock::CpuClock>,
     frames: providers::frames::FrameCounter,
     temperature: thermal::CpuTemperature,
@@ -75,7 +95,10 @@ impl Sampler {
             system,
             networks,
             disks,
-            gpu: default_gpu_provider(),
+            // Not before somebody asks: what NVIDIA loads for it never goes again.
+            gpu: None,
+            asked: Graphics::Nothing,
+            known: providers::has_vendor_library(),
             cpu_clock: providers::cpu_clock::CpuClock::open(),
             frames: providers::frames::FrameCounter::default(),
             temperature: thermal::CpuTemperature::default(),
@@ -89,6 +112,30 @@ impl Sampler {
     /// Turns frame counting on or off (it only runs while something shows it).
     pub fn set_frame_counting(&mut self, enabled: bool) {
         self.frames.set_enabled(enabled);
+    }
+
+    /// Whether somebody looks at the temperature of the processor. It is asked
+    /// for once a minute while nobody does.
+    pub fn set_watched(&mut self, watched: bool) {
+        self.temperature.set_watched(watched);
+    }
+
+    /// How much the graphics card is asked for. What is not asked for is reported
+    /// as unavailable.
+    pub fn set_graphics(&mut self, wanted: Graphics) {
+        if wanted == self.asked {
+            return;
+        }
+        self.asked = wanted;
+        // First of all the old one goes, with its library.
+        self.gpu = None;
+        self.gpu = match wanted {
+            Graphics::Nothing => None,
+            Graphics::Load if !self.known => None,
+            Graphics::Load => providers::gpu_load::GpuLoad::open()
+                .map(|load| Box::new(load) as Box<dyn GpuProvider>),
+            Graphics::All => Some(default_gpu_provider()),
+        };
     }
 
     /// Samples everything once. Call at the UI cadence (e.g. 1 Hz).
@@ -195,7 +242,7 @@ impl Sampler {
                         .unwrap_or_else(|| Metric::unavailable("CPU clock not reported yet"))
                 },
             },
-            gpu: self.gpu.sample(),
+            gpu: self.gpu.as_mut().map_or_else(resting_gpu, |gpu| gpu.sample()),
             memory: MemorySnapshot {
                 used_mb: memory_used / (1024 * 1024),
                 total_mb: memory_total / (1024 * 1024),
@@ -247,6 +294,22 @@ mod tests {
     #[test]
     fn zero_elapsed_reports_zero() {
         assert_eq!(rate_per_sec(1000, 0, 0.0), 0);
+    }
+
+    #[test]
+    fn a_graphics_card_nobody_looks_at_is_left_alone() {
+        let mut sampler = Sampler::new();
+        assert!(sampler.gpu.is_none(), "not before anybody asks");
+        let resting = sampler.sample().gpu;
+        assert!(matches!(resting.usage_percent, Metric::Unavailable { .. }));
+        sampler.set_graphics(Graphics::All);
+        assert!(sampler.gpu.is_some());
+        // The history goes on, where there was one.
+        sampler.set_graphics(Graphics::Load);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let gpu = sampler.sample().gpu;
+        assert!(sampler.known || gpu.usage_percent.value().is_none());
+        assert!(gpu.power_watts.value().is_none());
     }
 
     #[test]

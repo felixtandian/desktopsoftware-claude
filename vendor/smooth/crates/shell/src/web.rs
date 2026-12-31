@@ -4,7 +4,7 @@ use crate::app::{App, Tick};
 use crate::state::*;
 use crate::views::topic;
 use smooth_core::config::{Edge, Island, WebSize};
-use smooth_core::placement::{self, Screen, Spot};
+use smooth_core::placement::{self, Spot};
 use smooth_core::store;
 use smooth_platform::browsers::{self, Browser, Kind};
 use smooth_platform::{smallwin, util, wins};
@@ -115,7 +115,7 @@ impl App {
         let Some(b) = self.configured() else { return false };
         let found = self.small_window().filter(|w| w.exe.eq_ignore_ascii_case(&b.exe) || browsers::kind_of(&w.exe).is_some_and(|k| k.id == b.kind.id)).map(|w| (w.hwnd, w.minimized));
         let Some((h, minimized)) = found else { return false };
-        self.close(false);
+        self.turn_away();
         if self.st.active == h && !minimized {
             wins::minimize(h);
         } else {
@@ -186,7 +186,7 @@ impl App {
         let open = self.small_window().filter(|w| browsers::kind_of(&w.exe).is_some_and(|k| k.id == b.kind.id)).map(|w| w.hwnd);
         let exe = b.exe.clone();
         self.expect();
-        self.close(false);
+        self.turn_away();
         if let Some(h) = open {
             wins::activate(h);
             let Some(url) = url else { return };
@@ -213,12 +213,10 @@ impl App {
         }
         // What the browser would open next, noted before the small window takes its place.
         let (id, homes, now) = (b.kind.id, self.web_homes.clone(), self.home_among_windows(b.kind.id, None));
-        let (shapes, screens) = (self.small_shapes(), self.work_areas());
         util::thread("browser", move || {
-            let home = now.or_else(|| browsers::remembered(id, &screens).filter(|s| s.max || !small(&shapes, (s.x, s.y, s.w, s.h))));
             let mut all = homes.lock().unwrap_or_else(PoisonError::into_inner);
             let kept = all.entry(id.into()).or_default();
-            *kept = home.or(*kept);
+            *kept = now.or(*kept);
             let _ = store::save(&crate::app::file("browser-windows.json"), &*all);
             drop(all);
             util::run(&exe, &args, false);
@@ -286,11 +284,6 @@ impl App {
         front.chain(self.st.wins.iter().filter(ordinary)).find_map(shape)
     }
 
-    /// The room for windows of every screen.
-    fn work_areas(&self) -> Vec<Screen> {
-        self.screens.iter().filter_map(|s| smallwin::screen(s.m.id)).collect()
-    }
-
     /// Where the small window can be, in every size it can have: also one that an earlier setting or version left.
     fn small_shapes(&self) -> Vec<Shape> {
         let bottom = self.st.cfg.bar.edge == Edge::Bottom;
@@ -308,7 +301,7 @@ impl App {
     /// remembers that one.
     pub fn web_close(&mut self) {
         let Some((h, id)) = self.small_window().map(|w| w.hwnd).zip(self.web_window.map(|w| w.1)) else { return };
-        self.close(false);
+        self.turn_away();
         let kept = self.web_homes.lock().unwrap_or_else(PoisonError::into_inner).get(id).copied().flatten();
         let home = self.home_among_windows(id, Some(h)).or(kept);
         let up = if self.st.cfg.bar.edge == Edge::Bottom { RISE } else { -RISE };
@@ -321,7 +314,7 @@ impl App {
     pub fn private_window(&mut self, exe: String) {
         let Some(args) = browsers::kind_of(&exe).and_then(|k| browsers::private_args(k.family)) else { return };
         self.expect();
-        self.close(false);
+        self.turn_away();
         util::thread("browser", move || {
             util::run(&exe, &args, false);
         });
@@ -333,7 +326,7 @@ impl App {
         let file = |p: &str| p.rsplit('\\').next().unwrap_or_default().to_lowercase();
         let window = self.st.wins.iter().find(|w| file(&w.exe) == file(&exe)).map(|w| w.hwnd);
         self.expect();
-        self.close(false);
+        self.turn_away();
         match window {
             Some(h) => wins::activate(h),
             None => util::thread("open", move || {

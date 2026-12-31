@@ -361,9 +361,6 @@ fn task(st: &State, key: &Key) -> Vec<Option<Item>> {
             let which: Vec<Which> = all.iter().map(|p| (p.pid, p.created)).collect();
             let on = all.iter().all(|p| p.efficient);
             v.push(i(if on { g::CHECK } else { g::LEAF }, tr("Efficiency mode"), Act::Task(Do::Efficient(which.clone(), !on))));
-            if let [one] = which[..] {
-                v.push(i(g::SAVE, tr("Create memory dump file"), Act::Task(Do::Dump(one, first.file.clone()))));
-            }
             v.push(None);
             v.push(i(g::LIST, tr("Go to details"), Act::Task(Do::Find(taskman::Sheet::Details, first.file.clone()))));
             v.extend(file(first.exe(), &first.file));
@@ -376,10 +373,9 @@ fn task(st: &State, key: &Key) -> Vec<Option<Item>> {
             v.push(i(if p.efficient { g::CHECK } else { g::LEAF }, tr("Efficiency mode"), Act::Task(Do::Efficient(vec![*w], !p.efficient))));
             v.push(i(g::SPEED, tr("Set priority…"), Act::Open(What::Menu(Menu::Priority(*w)))));
             v.push(i(g::CPU, tr("Choose processors…"), Act::Open(What::Menu(Menu::Affinity(*w)))));
-            v.push(i(g::SAVE, tr("Create memory dump file"), Act::Task(Do::Dump(*w, p.file.clone()))));
             v.push(None);
             v.extend(file(p.exe(), &p.file));
-            if p.file.eq_ignore_ascii_case("svchost.exe") || p.session == 0 {
+            if taskman::Sheet::Services.here() && (p.file.eq_ignore_ascii_case("svchost.exe") || p.session == 0) {
                 v.push(i(g::SERVICE, tr("Go to services"), Act::Task(Do::Find(taskman::Sheet::Services, p.pid.to_string()))));
             }
         }

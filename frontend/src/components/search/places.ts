@@ -2,6 +2,8 @@ import type { ViewId } from '../../types/models';
 import { SLIDERS } from '../displaycolor/controls';
 import { TOOLS } from '../widgets/features';
 import { FOUND_SETTINGS } from '../widgets/settings';
+import { STORE } from '../../lib/edition';
+import { isHere } from '../app-shell/routes';
 
 /** One option on a page. The search opens the page and points at the text that reads like `title`. */
 export interface Place {
@@ -14,7 +16,7 @@ export interface Place {
 const on = (view: ViewId, places: [title: string, words?: string][]): Place[] =>
   places.map(([title, words]) => ({ title, view, ...(words ? { words } : {}) }));
 
-/** Options of Driver Booster. */
+/** Options of Driver Updater. */
 const DRIVERS: Place[] = [
   ...on('driverScan', [
     ['This PC', 'hardware overview processor graphics card motherboard scan update outdated missing driver'],
@@ -85,6 +87,11 @@ const KEYS: Place[] = on('keyboard', [
   ['Press a key to add it', 'add remove keys keyboard layout wasd arrows numpad'],
 ]);
 
+const ADMIN: [string, string][] = [
+  ['Elevation', 'administrator admin uac'],
+  ['Always start as administrator', 'admin uac elevated'],
+];
+
 /** Options of the app itself. */
 const SETTINGS: Place[] = on('settings', [
   ['Color mode', 'dark light theme appearance'],
@@ -98,9 +105,8 @@ const SETTINGS: Place[] = on('settings', [
   ['Close to tray', 'background exit quit'],
   ['Start with Windows', 'autostart sign in boot launch'],
   ['Desktop notifications', 'toast alerts'],
-  ['Elevation', 'administrator admin uac'],
-  ['Always start as administrator', 'admin uac elevated'],
+  ...(STORE ? [] : ADMIN),
   ['Credits', 'fursonek smooth raphire thanks license'],
 ]);
 
-export const PLACES: Place[] = [...DRIVERS, ...COMPONENTS, ...WIDGETS, ...COLOURS, ...KEYS, ...SETTINGS];
+export const PLACES: Place[] = [...DRIVERS, ...COMPONENTS, ...WIDGETS, ...COLOURS, ...KEYS, ...SETTINGS].filter((place) => isHere(place.view));

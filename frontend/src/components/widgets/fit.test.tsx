@@ -13,12 +13,14 @@ const all = ISLANDS.map(({ id }) => id);
 describe('room on the bar', () => {
   it('is enough for the first layout, and not for everything at once', () => {
     expect(barFit(WIDGET_DEFAULTS.islands, 0, NORMAL, 1920)).toEqual({ size: 1, full: false });
-    const full = barFit(all, 6, NORMAL, 1920);
+    // All of them, which nobody has, need a little more than a screen of 1920.
+    expect(barFit(all, 6, NORMAL, 1920).full).toBe(true);
+    const full = barFit(all, 6, NORMAL, 2000);
     expect(full.size).toBeGreaterThan(LEAST_FIT);
     expect(full.size).toBeLessThan(0.95);
-    expect(barFit(all, 6, NORMAL, 2720).size).toBe(1);
+    expect(barFit(all, 6, NORMAL, 2900).size).toBe(1);
     expect(barFit(all, 6, NORMAL, 1000)).toEqual({ size: LEAST_FIT, full: true });
-    expect(barFit(all, 6, { ...NORMAL, size: 'larger' }, 1920).size).toBeLessThan(full.size);
+    expect(barFit(all, 6, { ...NORMAL, size: 'larger' }, 2000).size).toBeLessThan(full.size);
     expect(smaller(0.89)).toBe('11%');
   });
 });
@@ -33,7 +35,7 @@ describe('the apps in the middle', () => {
 });
 
 describe('switching an island on when the bar is full', () => {
-  const most = all.filter((id) => id !== 'wallpaper');
+  const most = all.filter((id) => id !== 'wallpaper' && id !== 'gpu');
   const open = (options: Partial<WidgetOptions>) => {
     const shown = { ...WIDGET_DEFAULTS, ...options };
     useWidgetsStore.setState({ status: { trayIcons: 6, options: shown } as WidgetStatus, pending: {}, busy: null, error: null });

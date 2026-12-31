@@ -4,6 +4,8 @@
 //! Operating-system version facts used to pick features at runtime.
 
 /// First Windows 11 build. Mica and rounded window corners need it.
+use std::path::PathBuf;
+
 pub const WINDOWS_11_BUILD: u32 = 22_000;
 
 /// First Windows 10 build (1809) with a usable acrylic window backdrop.
@@ -28,6 +30,34 @@ pub fn windows_build() -> Option<u32> {
 /// Non-Windows builds (tests on CI) have no Windows build number.
 #[cfg(not(windows))]
 pub fn windows_build() -> Option<u32> {
+    None
+}
+
+/// The full path of a program that belongs to Windows. By its bare name the
+/// folder of this program would be searched first, and other programs of the
+/// user can write there, while this one may run as administrator.
+pub fn windows_tool(name: &str) -> PathBuf {
+    let folder = system_folder();
+    let path = match (name.trim_end_matches(".exe"), folder) {
+        ("explorer", Some(system)) => system.parent().map(|windows| windows.join("explorer.exe")),
+        ("powershell", Some(system)) => Some(system.join(r"WindowsPowerShell\v1.0\powershell.exe")),
+        (tool, Some(system)) => Some(system.join(format!("{tool}.exe"))),
+        _ => None,
+    };
+    path.filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(name))
+}
+
+#[cfg(windows)]
+fn system_folder() -> Option<PathBuf> {
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
+    let mut buffer = [0u16; 260];
+    let length = unsafe { GetSystemDirectoryW(buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+    (length > 0 && length < buffer.len())
+        .then(|| PathBuf::from(String::from_utf16_lossy(&buffer[..length])))
+}
+#[cfg(not(windows))]
+fn system_folder() -> Option<PathBuf> {
     None
 }
 
@@ -152,16 +182,30 @@ fn hex_of(abgr: u32) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
+/// Whether Windows asks its apps to be dark.
+#[cfg(windows)]
+pub fn apps_are_dark() -> bool {
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+        .is_ok_and(|light| light == 0)
+}
+
+#[cfg(not(windows))]
+pub fn apps_are_dark() -> bool {
+    false
+}
+
 /// Which native backdrop can actually be shown for a requested one.
 ///
-/// Mica falls back to acrylic before Windows 11; acrylic falls back to none
-/// Mica needs Windows 11 and falls back to acrylic. Acrylic and Glass are
-/// painted by the app from the wallpaper, so they work everywhere.
+/// Mica needs Windows 11. Before that the page paints its own soft backdrop,
+/// the lightest there is. Acrylic and Glass are painted by the app from the
+/// wallpaper, so they work everywhere for whoever chooses them.
 pub fn supported_backdrop(requested: &str, build: Option<u32>) -> &'static str {
     let build = build.unwrap_or(0);
     match requested {
         "mica" if build >= WINDOWS_11_BUILD => "mica",
-        "mica" | "acrylic" => "acrylic",
+        "acrylic" => "acrylic",
         "glass" => "glass",
         _ => "none",
     }
@@ -174,9 +218,9 @@ mod tests {
     #[test]
     fn mica_needs_windows_11() {
         assert_eq!(supported_backdrop("mica", Some(26_100)), "mica");
-        assert_eq!(supported_backdrop("mica", Some(19_045)), "acrylic");
-        assert_eq!(supported_backdrop("mica", Some(17_134)), "acrylic");
-        assert_eq!(supported_backdrop("mica", None), "acrylic");
+        assert_eq!(supported_backdrop("mica", Some(19_045)), "none");
+        assert_eq!(supported_backdrop("mica", Some(17_134)), "none");
+        assert_eq!(supported_backdrop("mica", None), "none");
     }
 
     #[test]

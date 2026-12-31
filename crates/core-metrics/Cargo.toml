@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 nvml-wrapper = { version = "0.13", optional = true }
 wmi = "0.18"
 windows = { version = "0.62", features = [
+    "Wdk_Graphics_Direct3D",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",

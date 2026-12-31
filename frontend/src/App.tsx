@@ -10,7 +10,6 @@ import { ComingSoon } from './components/app-shell/ComingSoon';
 import { DriverPreviewNotice } from './components/drivers/DriverPreviewNotice';
 import { PageFallback } from './components/app-shell/PageFallback';
 import { GROUP_LABEL, routeFor } from './components/app-shell/routes';
-import { LiquidFilter } from './components/ui/LiquidFilter';
 import { WallpaperLayer } from './components/app-shell/WallpaperLayer';
 import { UpdatePrompt } from './components/updater/UpdatePrompt';
 import { WidgetsAreOn } from './components/widgets/WidgetsAreOn';
@@ -22,12 +21,13 @@ import { messageOf } from './lib/errors';
 import { page, reducedMotionFor } from './lib/motion';
 import { SNAPSHOT_EVENT, WATCHED_EVENT, onBackendEvent } from './lib/events';
 import { useLetGo } from './lib/letGo';
-import { useRest } from './lib/motionless';
 import { useMetricsStore } from './stores/metricsStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUiStore } from './stores/uiStore';
 import type { SystemSnapshot } from './types/metrics';
 import type { ReadyInfo, ViewId } from './types/models';
+import { STORE } from './lib/edition';
+import { ErrorBoundary } from './components/feedback/ErrorBoundary';
 
 const BOOT_ATTEMPTS = 8;
 const BOOT_CALL_TIMEOUT_MS = 6000;
@@ -66,7 +66,6 @@ export function App() {
   const goForward = useUiStore((s) => s.goForward);
 
   useJobEvents();
-  useRest();
   useLetGo();
 
   // Dev-only hook for driving the UI from browser tooling.
@@ -173,9 +172,8 @@ export function App() {
   return (
     <MotionConfig reducedMotion={reducedMotionFor(previewSettings?.motionLevel ?? settings.motionLevel)}>
       <div className="relative flex h-full flex-col">
-        <WallpaperLayer active={previewSettings?.backdrop === 'acrylic' || previewSettings?.backdrop === 'glass'} />
+        <WallpaperLayer kind={previewSettings?.backdrop ?? 'mica'} />
         <div className="app-backdrop" aria-hidden />
-        <LiquidFilter />
         <TitleBar onOpenSearch={() => setSearchOpen(true)} resolvedMode={resolvedMode} />
         <div className="relative z-10 flex min-h-0 flex-1">
           <Sidebar />
@@ -203,7 +201,9 @@ export function App() {
                 {usingMockBridge && !sampleDriverData && route.mode === 'drivers' ? (
                   <DriverPreviewNotice />
                 ) : (
-                  <Suspense fallback={<PageFallback />}>{Page ? <Page /> : <ComingSoon route={route} />}</Suspense>
+                  <ErrorBoundary what={route.label}>
+                    <Suspense fallback={<PageFallback />}>{Page ? <Page /> : <ComingSoon route={route} />}</Suspense>
+                  </ErrorBoundary>
                 )}
               </motion.div>
             </AnimatePresence>
@@ -212,8 +212,8 @@ export function App() {
         <CommandPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
         <Toaster />
         <ChangeReview />
-        <UpdatePrompt />
-        <WhatsNew version={ready.version} />
+        {!STORE && <UpdatePrompt />}
+        {!STORE && <WhatsNew version={ready.version} />}
         <WidgetsAreOn />
       </div>
     </MotionConfig>

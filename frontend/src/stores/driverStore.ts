@@ -20,7 +20,7 @@ interface DriverState {
   setIgnored: (updateId: string, ignore: boolean) => Promise<void>;
 }
 
-/** Driver Booster scan state, shared by the Scan page and the sidebar card. */
+/** Driver Updater scan state, shared by the Scan page and the sidebar card. */
 export const useDriverStore = create<DriverState>((set, get) => ({
   report: null,
   inventory: null,

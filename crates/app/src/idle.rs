@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Nobody uses the PC: the statistics and the keys on the screen can fade out
-//! until somebody does again. The HUD windows stay where they are and only
-//! draw nothing, so none of them can take the focus when they come back.
+//! until somebody does again (see `hud`).
 //!
 //! The thread exists only while one of the two is on the screen and wants
 //! this. Until the time is up it sleeps for as long as is left. The time is
@@ -18,12 +17,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager};
 
 use crate::keyboard::KeyboardStore;
 use crate::overlay::OverlayStore;
 
-pub const EVENT: &str = "overlay://idle";
 /// Somebody who comes back should not have to wait.
 const BACK: Duration = Duration::from_millis(100);
 /// How often to see whether the screen is still filled.
@@ -34,19 +32,14 @@ static AWAY: AtomicBool = AtomicBool::new(false);
 static AWAKE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static WATCH: Mutex<Option<Sender<Duration>>> = Mutex::new(None);
 
-/// Whether the HUD window that asks should draw nothing: nobody is there, and
-/// its monitor goes idle. Each asks when it opens and when it hears [`EVENT`].
-#[tauri::command]
-pub async fn overlay_idle(window: WebviewWindow) -> bool {
+/// The monitors that stay as they are while nobody is there. `None`: somebody is.
+pub fn away() -> Option<Vec<String>> {
     AWAY.load(Ordering::Relaxed)
-        && rests(
-            crate::overlay::monitor_of(window.label()).as_deref(),
-            &AWAKE.lock().unwrap(),
-        )
+        .then(|| AWAKE.lock().unwrap().clone())
 }
 
 /// Does this monitor go idle? The main one has no key of its own there.
-fn rests(monitor: Option<&str>, awake: &[String]) -> bool {
+pub fn rests(monitor: Option<&str>, awake: &[String]) -> bool {
     let Some(monitor) = monitor.filter(|_| !awake.is_empty()) else {
         return true;
     };
@@ -86,19 +79,18 @@ pub fn sync(app: &AppHandle) {
         return;
     }
     let (to, from) = channel();
-    let handle = app.clone();
     let started = std::thread::Builder::new()
         .name("overlay-idle".to_owned())
-        .spawn(move || run(&handle, after, &from));
+        .spawn(move || run(after, &from));
     *watch = started.is_ok().then_some(to);
 }
 
-fn run(app: &AppHandle, mut after: Duration, wishes: &Receiver<Duration>) {
+fn run(mut after: Duration, wishes: &Receiver<Duration>) {
     let mut away = false;
     let mut say = |now: bool| {
         if std::mem::replace(&mut away, now) != now {
             AWAY.store(now, Ordering::Relaxed);
-            let _ = app.emit(EVENT, now);
+            crate::hud::tell(crate::hud::Message::Away(self::away()));
         }
     };
     loop {

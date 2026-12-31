@@ -14,9 +14,12 @@ path = "src/main.rs"
 
 [dependencies]
 core-files = { path = "../core-files" }
+core-model = { path = "../core-model" }
 core-system = { path = "../core-system" }
 
 [build-dependencies]
+# So that it also starts on a PC without the Visual C++ runtime.
+static_vcruntime = "3.0"
 tauri-winres = "0.3"
 
 [target.'cfg(windows)'.dependencies]

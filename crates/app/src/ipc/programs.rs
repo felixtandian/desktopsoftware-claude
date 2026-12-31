@@ -1,7 +1,7 @@
 // Copyright 2026 Tahsan Ahmed Rafat and contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! IPC commands for Program updates in Driver Booster: installed programs
+//! IPC commands for Program updates in Driver Updater: installed programs
 //! with a newer version, and the software of mice, keyboards and controllers.
 //!
 //! Looking changes nothing. Updates are installed by winget, one after the

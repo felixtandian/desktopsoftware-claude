@@ -609,7 +609,9 @@ impl App {
             Ev::Release(h, b, x, y) if ours(h) => self.desk_release(*h, *b, *x, *y),
             Ev::Leave(h) if ours(h) => win::text_cursor(false),
             Ev::Wheel(h, ..) if ours(h) => {}
+            // One of ours that is dragged over the desktop is none of their business.
             Ev::Drag(h, at) if ours(h) => {
+                let at = at.filter(|_| !crate::take::OURS.load(std::sync::atomic::Ordering::Relaxed));
                 let over = self.pane_of(*h).filter(|_| at.is_some()).map(|n| self.desk.panes[n].card.n).filter(|n| self.st.desk_folder(*n).is_some());
                 let was = std::mem::replace(&mut self.st.desk.over, over);
                 if was != over {
@@ -1379,9 +1381,11 @@ impl App {
     fn put_away(&mut self, calm: bool) {
         if calm {
             if let Some(p) = self.shown.panel.clone().filter(|p| leaves_when_idle(&p.what) && self.idles(p.monitor)) {
+                // The settings may be waiting behind it.
+                let settings = self.kept.take().unwrap_or(p);
                 self.close(false);
-                if crate::overlay::stays(&p.what) {
-                    self.desk.put_away = Some((p.what, p.monitor, p.from));
+                if crate::overlay::stays(&settings.what) {
+                    self.desk.put_away = Some((settings.what, settings.monitor, settings.from));
                 }
             }
         } else if let Some((what, monitor, from)) = self.desk.put_away.take() {
@@ -1421,7 +1425,8 @@ impl App {
 
     /// Utility: the entry in the menu Windows has for a shortcut.
     pub fn desk_menu(&self) {
-        if self.run.hands_off || self.run.trial {
+        // From a package it would only be in our own copy of the registry.
+        if self.run.hands_off || self.run.trial || smooth_platform::package::STORE {
             return;
         }
         let says = smooth_core::i18n::tr("Create a folder with this app").to_string();

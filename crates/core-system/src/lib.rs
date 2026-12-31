@@ -11,6 +11,7 @@ pub mod displays;
 pub mod elevated_start;
 pub mod elevation;
 pub mod os;
+pub mod package;
 pub mod power_plans;
 pub mod restore_point;
 pub mod startup;

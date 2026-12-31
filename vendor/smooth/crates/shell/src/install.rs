@@ -3,7 +3,7 @@
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
-use smooth_platform::util;
+use smooth_platform::{package, util};
 use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -28,10 +28,19 @@ fn wrong(m: impl std::fmt::Display) -> Error {
 }
 
 pub fn autostart() -> bool {
+    if package::STORE {
+        return package::starts();
+    }
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
 }
 pub fn set_autostart(on: bool) -> Done {
+    if package::STORE {
+        return match package::set_starts(on)? {
+            true => Ok(()),
+            false => Err(wrong(tr("It is turned off in Windows. Turn it on under Settings, Apps, Startup"))),
+        };
+    }
     if on {
         util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
         util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &at_sign_in())

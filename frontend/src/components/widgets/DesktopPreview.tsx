@@ -67,8 +67,11 @@ function Islands({ options, order, rendering }: { options: WidgetOptions; order:
   const islands = corner ? order.slice(0, -1) : order;
   // The pill with the apps in it stands in the middle as a whole.
   const one = together(options);
-  const middle = islands.filter((id) => id === 'apps' || one(id, 'apps'));
-  const apps = appsInMiddle(islands, tray, window.screen.width / SIZE[options.size], one) ? islands.indexOf(middle[0] ?? 'apps') : -1;
+  // At the edges the greeting stays with the apps if it stands beside them.
+  const beside = options.atEdges && Math.abs(islands.indexOf('pill') - islands.indexOf('apps')) === 1;
+  const middle = islands.filter((id) => id === 'apps' || one(id, 'apps') || (beside && id === 'pill'));
+  const centred = options.atEdges || appsInMiddle(islands, tray, window.screen.width / SIZE[options.size], one);
+  const apps = centred ? islands.indexOf(middle[0] ?? 'apps') : -1;
   const show = (ids: string[]) => (
     <AnimatePresence initial={false} mode="popLayout">
       {runs(ids, options).map((all) => (
@@ -77,13 +80,13 @@ function Islands({ options, order, rendering }: { options: WidgetOptions; order:
     </AnimatePresence>
   );
   const button = corner && <div className="absolute" style={{ right: u(10) }}>{show(['show-desktop'])}</div>;
-  if (!options.appsInMiddle || apps < 0) return <>{show(islands)}{button}</>;
+  if ((!options.appsInMiddle && !options.atEdges) || apps < 0) return <>{show(islands)}{button}</>;
   const side = (justifyContent: string): CSSProperties => ({ display: 'flex', flex: '1 1 0', gap: u(8), justifyContent });
   return (
     <>
-      <div style={side('flex-end')}>{show(islands.slice(0, apps))}</div>
+      <div style={{ ...side(options.atEdges ? 'flex-start' : 'flex-end'), paddingLeft: u(8) }}>{show(islands.slice(0, apps))}</div>
       {show(middle)}
-      <div style={side('flex-start')}>{show(islands.slice(apps + middle.length))}</div>
+      <div style={{ ...side(options.atEdges ? 'flex-end' : 'flex-start'), paddingRight: u(options.atEdges && corner ? 64 : 8) }}>{show(islands.slice(apps + middle.length))}</div>
       {button}
     </>
   );

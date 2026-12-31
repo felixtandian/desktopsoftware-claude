@@ -5,13 +5,34 @@ Changes to Smooth 0.6.0 for Windows All-in-One Utility
 - Antigravity (AG) AI quota limits via the official `agy usage --json` CLI: ai.antigravity (core config.rs, usage.rs, shell jobs.rs, views/settings.rs).
 
 2026-12-30
+- The clock always has its own panel (shell state.rs, overlay.rs, views/home.rs, views/bar.rs). Paired headphones and speakers are
+  connected in quick settings, after Smooth 0.7; what a second screen shows (platform displays.rs); icons in the background can be
+  folded (views/quick.rs). Islands at the edges: bar.at_edges (core layout.rs, shell layout.rs). Columns of the task manager:
+  bar.gauges. Long notifications open: alerts.full (views/bar.rs, views/notch.rs, notch.rs, notes.rs). Earlier notifications
+  in the motion island (views/notch.rs).
+- A panel keeps its height when Windows lets go of its movement: the end is written down first and said once more
+  afterwards (compose glass.rs, motion).
+- Lighter: no glass behind programs with a look of their own unless asked for (core config.rs, once also for older files); no blur
+  under a colour that hides it (compose glass.rs); the bars of the music in steps and titles that pass twice (parts.rs,
+  platform audio.rs); a still picture as glass with battery saver or from another PC (shell app.rs); fewer looks at windows,
+  notifications and the colour beside the bar (app.rs, sheets.rs, platform glassed.rs, wins.rs, idle.rs, deskicons.rs);
+  only new games of Steam are news (apps.rs); pictures behind windows are kept while they are right (pane.rs).
+- Windows 10: its own typeface, a memory icon that is drawn, plain glass until the wallpaper has been read, no live glass on
+  offer (compose painter.rs, shell overlay.rs, notch.rs, app.rs, views/settings.rs). SMOOTH_AS_10 in a debug build draws as there.
+- A page for the network also without Wi-Fi, and tiles that never close the panel (views/quick.rs).
+- UTILITY_EDITION=store at build time makes the program for the package of the Microsoft Store: its name (build.rs, update.rs,
+  views/settings.rs), and what a package needs (platform package.rs): Windows keeps the entry for starting at sign-in (install.rs,
+  main.rs), its data is in the folder of the package and shortcuts in the user's own (platform util.rs, deskfolders.rs), Explorer
+  opens other programs (platform util.rs), and there is no startup or services page (views/taskman.rs, views/menu.rs), no entry in
+  the menu of Windows (desk.rs) and no connection to Claude Code (views/settings.rs).
 - The app and the widgets are one entry in the list of processes (views/taskman.rs).
 - Cards go over the desktop also while it is the window in use, Explorer is told of moved shortcuts, and the glass of a folder
   keeps clear of the edge of the screen (cards.rs, platform deskfolders.rs, views/desk.rs).
 - Which screens go idle: desktop.idle_off (core desk.rs, shell desk.rs, app.rs, views/settings.rs).
 - The Start menu of Windows can stay: bar.windows_start (core config.rs, platform keys.rs, shell acts.rs, views/bar.rs).
 - What belongs to the desktop, or cannot be seen, never counts as full screen (platform wins.rs, app.rs).
-- Memory is given back after every painting, not only after a panel, and the threads that load pictures end when there is
+- Memory is given back after every painting, also while a panel is open and soon after it has opened, and what is left over from
+  the start is left to Windows (util.rs `rest`). Not only after a panel, and the threads that load pictures end when there is
   nothing to load (app.rs, jobs.rs, platform util.rs, compose painter.rs).
 - Folders among all apps in Start: bar.all_folders (core start.rs, config.rs, shell state.rs, acts.rs, input.rs, surface.rs,
   views/start.rs, views/menu.rs).
@@ -268,3 +289,11 @@ Changes to Smooth 0.6.0 for Windows All-in-One Utility
   acts.rs, platform/audio.rs).
 - The cards on the desktop can come only while nobody uses the computer (platform/idle.rs, cards.rs, desk.rs, app.rs,
   jobs.rs, core/desk.rs, views/settings.rs, lang).
+- A graphics card island with a panel, and what each program takes of the card in the task manager (core/gpu.rs, config.rs,
+  layout.rs; platform/gpu.rs, stats.rs, procs.rs; jobs.rs, state.rs, app.rs, views/bar.rs, views/widgets.rs, views/taskman.rs, lang).
+- Files dragged over an app on the bar bring its window forward, and open with it when dropped there (drop.rs, input.rs, app.rs).
+- An app dropped onto another one in Start makes a folder only once that was to be seen (core/start.rs, input.rs).
+- The settings stay until they are closed, and are there again after another panel (app.rs, overlay.rs, acts.rs, input.rs, desk.rs).
+- The island at the top has the colour of a window that fills the screen, as the bar does (notch.rs, overlay.rs, jobs.rs, app.rs).
+- wallpaper::watch is started, which it never was: a moving wallpaper that comes, changes or goes is seen (wallpaper.rs, app.rs,
+  jobs.rs).

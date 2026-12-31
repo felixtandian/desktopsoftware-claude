@@ -81,7 +81,6 @@ pub mod g {
     pub const HIDE: char = '\u{ED1A}';
     pub const WINDOW: char = '\u{E8A7}';
     pub const FOCUS: char = '\u{F272}';
-    pub const SAVE: char = '\u{E74E}';
     pub const HISTORY: char = '\u{E81C}';
     pub const LIST: char = '\u{EA37}';
     pub const SERVICE: char = '\u{E912}';

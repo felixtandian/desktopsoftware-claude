@@ -8,6 +8,7 @@
 //! it can be mocked and unit-tested without a WebView.
 
 pub mod audit;
+mod hud;
 mod idle;
 pub mod ipc;
 pub mod jobs;
@@ -18,6 +19,7 @@ pub mod settings;
 pub mod signin;
 mod store;
 pub mod telemetry;
+mod toast;
 pub mod tray;
 
 use std::path::PathBuf;
@@ -36,6 +38,33 @@ pub fn portable_root() -> Option<PathBuf> {
     dir.join(PORTABLE_FLAG).is_file().then(|| dir.to_path_buf())
 }
 
+/// The one folder for everything this copy keeps, where it has one: beside the
+/// program for the portable app, that of the package from the Microsoft Store.
+pub fn own_folder() -> Option<PathBuf> {
+    if core_model::STORE {
+        return core_system::package::folder().map(|folder| folder.join("App"));
+    }
+    portable_root().map(|root| root.join("data"))
+}
+
+/// How the browser engine is started: what `wry` asks for when nobody says
+/// anything, and new objects of the page in 2 MB instead of up to 16, three
+/// times over. They are cleared away sooner then. Opening a few pages takes
+/// 20 to 30 MB less with it. All windows have to ask for the same.
+const ENGINE: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --js-flags=--max-semi-space-size=2";
+
+/// Every window of the app goes through here. In the package from the Store the
+/// engine runs outside of it, and has to be told a folder that both can see.
+pub fn with_engine<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: tauri::WebviewWindowBuilder<'a, R, M>,
+) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    let builder = builder.additional_browser_args(ENGINE);
+    match own_folder().filter(|_| core_model::STORE) {
+        Some(folder) => builder.data_directory(folder.join("WebView2")),
+        None => builder,
+    }
+}
+
 /// How this copy was deployed, which decides how it updates itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -49,6 +78,9 @@ pub enum InstallKind {
 }
 
 pub fn install_kind() -> InstallKind {
+    if core_model::STORE {
+        return InstallKind::Installed;
+    }
     if portable_root().is_some() {
         return InstallKind::Portable;
     }
@@ -63,8 +95,8 @@ pub fn install_kind() -> InstallKind {
 /// Directory for all persisted app data (database, quarantine, audit log).
 /// The telemetry database lives here too, so callers must agree on one path.
 pub fn data_dir(app: &AppHandle) -> PathBuf {
-    if let Some(root) = portable_root() {
-        return root.join("data");
+    if let Some(folder) = own_folder() {
+        return folder;
     }
     app.path()
         .app_data_dir()
@@ -89,7 +121,7 @@ impl AppState {
 /// replaced by the staged one and the new version is launched.
 /// Never runs while elevated (the install folder is user-writable).
 fn apply_staged_update() {
-    if core_system::elevation::is_elevated() {
+    if core_model::STORE || core_system::elevation::is_elevated() {
         return;
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -120,8 +152,9 @@ fn apply_staged_update() {
 /// Skipped at sign-in, where the UAC prompt can't be answered yet, and when the
 /// app runs already: that copy comes to the front instead.
 fn relaunch_elevated_if_wanted() {
-    if core_system::elevation::is_elevated()
-        || std::env::args().any(|arg| arg == core_system::autostart::AUTOSTART_ARG)
+    if core_model::STORE
+        || core_system::elevation::is_elevated()
+        || core_system::autostart::by_windows()
         || !settings::always_start_as_admin_saved()
         || core_system::elevation::already_running()
     {
@@ -164,6 +197,13 @@ pub fn run() {
     signin::before_start();
     apply_staged_update();
     relaunch_elevated_if_wanted();
+    if core_model::STORE
+        && core_system::autostart::by_windows()
+        && core_system::elevation::already_running()
+    {
+        // Without a word of who started it, that copy would open its window.
+        return;
+    }
     let guard = logging::init();
 
     tauri::Builder::default()
@@ -223,8 +263,7 @@ pub fn run() {
             app.manage(ipc::color::ColorState::start(&handle, &data));
             let store = app.state::<settings::SettingsStore>();
 
-            let autostarted =
-                std::env::args().any(|arg| arg == core_system::autostart::AUTOSTART_ARG);
+            let autostarted = core_system::autostart::by_windows();
 
             // "Always start as administrator" is handled before the window
             // exists (relaunch_elevated_if_wanted in run()).
@@ -289,6 +328,7 @@ pub fn run() {
             app.manage(AppState {
                 telemetry: Mutex::new(Some(telemetry::Telemetry::start(handle, db_path))),
             });
+            tray::rest_soon(app.handle());
             tracing::info!(version = env!("CARGO_PKG_VERSION"), "application started");
             Ok(())
         })
@@ -321,14 +361,13 @@ pub fn run() {
             keyboard::keyboard_voice,
             keyboard::keyboard_preview,
             keyboard::keyboard_state,
-            overlay::overlay_screen,
-            idle::overlay_idle,
             keyboard::keyboard_monitors,
             ipc::commands::get_settings,
             ipc::commands::update_settings,
             ipc::commands::get_history,
             ipc::commands::list_disks,
             ipc::maintenance::clean_plan,
+            ipc::maintenance::clean_measure,
             ipc::maintenance::clean_execute,
             ipc::maintenance::quarantine_list,
             ipc::maintenance::quarantine_restore,
@@ -402,6 +441,7 @@ pub fn run() {
             ipc::files::scan_shallow,
             ipc::files::scan_children,
             ipc::files::scan_cancel,
+            ipc::files::scan_forget,
             ipc::files::delete_to_bin,
             ipc::files::reveal_path,
             ipc::files::analyze_folder,

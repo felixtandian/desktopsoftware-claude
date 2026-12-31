@@ -72,6 +72,7 @@ pub const ALL: &[&str] = &[
     "open-battery",
     "open-camera",
     "grown",
+    "earlier",
 ];
 
 /// Put a made-up day into that form. `small-` before the name of a pill: without its text.
@@ -204,6 +205,11 @@ fn form(st: &mut State, name: &str) -> Option<Face> {
                     Face::Open(one(Activity::Messages))
                 }
             }
+        }
+        // Utility: what came in before.
+        "earlier" => {
+            st.notes = notes;
+            Face::Open(Tab::Notes)
         }
         "code" | "copied" => {
             st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: name == "copied", until: soon });

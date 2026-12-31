@@ -22,26 +22,69 @@
   to { transform: rotate(360deg); }
 }
 
-@keyframes mesh-drift {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  50% { transform: translate3d(-2%, 1.5%, 0) scale(1.04); }
-  100% { transform: translate3d(0, 0, 0) scale(1); }
-}
-
 .animate-fade-in { animation: fade-in var(--dur-base) var(--ease-out) both; }
 .animate-rise-in { animation: rise-in 260ms var(--ease-out) both; }
 .animate-spin-slow { animation: spin 900ms linear infinite; }
 .animate-shimmer { animation: shimmer 1.2s ease-in-out infinite; }
-/*
- * The colours drift by about a pixel a second. In 120 steps for each half that
- * looks the same as at 60 frames a second, and the glass above has to be
- * blurred again only 6 times a second. While nobody uses the window it rests.
- */
-:root[data-backdrop='mesh'] .app-backdrop { animation: mesh-drift 40s steps(120) infinite; }
-:root[data-rest] .app-backdrop { animation-play-state: paused; }
-
 /* Gauges and bars glide with these; small changes are shown at once (useGlide). */
 .glide { transition: stroke-dashoffset 320ms var(--ease-out), transform 320ms var(--ease-out), stroke 320ms linear, background-color 320ms linear; }
+
+/* What an update has brought: three pulses to be noticed, then it only glows. */
+@keyframes new-pulse {
+  50% { box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.95), 0 0 18px 2px rgb(var(--accent-rgb) / 0.55); }
+}
+.is-new {
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.55), 0 0 12px 0 rgb(var(--accent-rgb) / 0.3);
+  animation: new-pulse 1.6s ease-in-out 3;
+}
+/* Lies around the option and takes no room, so nothing moves when it goes. */
+.new-spot {
+  position: relative;
+}
+.new-spot::before {
+  position: absolute;
+  inset: 3px -10px;
+  border-radius: 14px;
+  background: rgb(var(--accent-rgb) / 0.07);
+  box-shadow: 0 0 0 1px rgb(var(--accent-rgb) / 0.55), 0 0 12px 0 rgb(var(--accent-rgb) / 0.3);
+  content: '';
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+.new-spot-on::before {
+  animation: new-pulse 1.6s ease-in-out 3;
+  opacity: 1;
+}
+li > .new-spot::before {
+  inset: 0;
+}
+.new-count {
+  display: inline-grid;
+  min-width: 17px;
+  height: 17px;
+  place-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent, #06130c);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.new-tag {
+  position: absolute;
+  z-index: 1;
+  top: -5px;
+  right: 12px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent, #06130c);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
 
 /*
  * Motion levels (Settings > Appearance), mirrored by <MotionConfig> for JS

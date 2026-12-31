@@ -14,7 +14,7 @@ export interface GlassCardProps {
   subtitle?: ReactNode;
   /** Right-aligned header slot (buttons, status pills). */
   actions?: ReactNode;
-  /** Use the refracting liquid-glass surface. Reserve for hero surfaces. */
+  /** A brighter rim, for hero surfaces. */
   liquid?: boolean;
   /** Bento placement: columns and rows to span (see .bento in app.css). */
   span?: number;

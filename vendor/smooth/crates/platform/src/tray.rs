@@ -1263,7 +1263,7 @@ mod tests {
     fn only_the_hidden_taskbar_is_no_bar_that_waits() {
         let bars = [hwnd(0x1_04D2), hwnd(-0x7FFF_FF00)];
         assert!(names(LRESULT(0x1_04D2), &bars));
-        assert!(names(LRESULT(0x8000_0100), &bars), "without the sign");
+        assert!(names(LRESULT(0x8000_0100u32 as isize), &bars), "without the sign");
         assert!(!names(LRESULT(0x1_04D3), &bars), "the bar of another program");
         assert!(!names(LRESULT(0x1_04D2), &[]));
     }

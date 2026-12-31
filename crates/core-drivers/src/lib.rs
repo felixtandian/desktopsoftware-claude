@@ -1,7 +1,7 @@
 // Copyright 2026 Tahsan Ahmed Rafat and contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! Driver Booster domain crate.
+//! Driver Updater domain crate.
 //!
 //! - [`inventory`]: devices and their installed drivers (WMI).
 //! - [`wua`]: driver offers, download and install via Windows Update.
@@ -15,7 +15,7 @@
 //! - [`fixes`]: hot-fix tools for sound, network and device problems.
 //! - [`store`]: history, ignore list and the last scan on disk.
 //!
-//! See `docs/driver-booster.md` for the design.
+//! See `docs/driver-updater.md` for the design.
 
 pub mod backup;
 pub mod catalog;
@@ -199,35 +199,10 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
-#[cfg(windows)]
-fn resolve_tool(program: &str) -> std::path::PathBuf {
-    let lower = program.to_ascii_lowercase();
-    if matches!(
-        lower.as_str(),
-        "pnputil.exe" | "expand.exe" | "net.exe" | "ipconfig.exe" | "netsh.exe"
-    ) {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        return std::path::PathBuf::from(root)
-            .join("System32")
-            .join(program);
-    }
-    if (lower == "winget" || lower == "winget.exe")
-        && let Some(local) = std::env::var_os("LOCALAPPDATA")
-    {
-        let candidate = std::path::PathBuf::from(local).join(r"Microsoft\WindowsApps\winget.exe");
-        if candidate.is_file() {
-            return candidate;
-        }
-    }
-    std::path::PathBuf::from(program)
-}
-
 /// Runs a console tool without flashing a console window.
 pub fn run_hidden(program: &str, args: &[&str]) -> std::io::Result<CommandOutput> {
-    #[cfg(windows)]
-    let mut command = std::process::Command::new(resolve_tool(program));
-    #[cfg(not(windows))]
-    let mut command = std::process::Command::new(program);
+    // winget is no part of Windows and stays as it is.
+    let mut command = std::process::Command::new(core_system::os::windows_tool(program));
     command.args(args);
     #[cfg(windows)]
     {

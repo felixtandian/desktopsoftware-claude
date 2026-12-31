@@ -15,8 +15,7 @@
    */
   .app-backdrop {
     position: fixed;
-    inset: -6%;
-    will-change: transform;
+    inset: 0;
     z-index: 0;
     pointer-events: none;
     background: var(--mesh);
@@ -40,19 +39,14 @@
     top: 0;
     background-position: center;
     background-size: cover;
-    filter: blur(var(--wall-blur)) saturate(1.35);
     will-change: transform;
   }
   :root[data-backdrop='wallpaper'] .app-backdrop {
     background: var(--wall-tint);
   }
 
-  /* Performance overlay windows: the HUD paints nothing but its readout;
-     the control panel is dense dark glass so it reads over any game. */
-  :root.overlay-window,
-  :root.overlay-window body {
-    background: transparent;
-  }
+  /* The controls of the performance overlay: dense dark glass, so that they
+     read over any game. */
   .overlay-panel {
     /* Nearly opaque: there is no OS blur behind it, and it sits over games. */
     background: var(--glass-sheen), rgb(12 14 20 / 0.96);
@@ -63,7 +57,9 @@
   /*
    * -- Glass surfaces -----------------------------------------------------------
    * .panel  card shape: translucent fill, top sheen, hairline + lit edge, shadow
-   * .glass  adds the backdrop blur (separate so it can be dropped for speed)
+   * .glass  a card of a page. It lies on a backdrop that is soft already, so it
+   *         has no blur of its own: nobody could see it, and every card would be
+   *         worked out anew with each scroll and each number that changes
    * .glass-raised  popovers, menus and dialogs: denser fill, deeper shadow
    * .glass-pill    pill buttons and segmented tracks
    */
@@ -75,10 +71,6 @@
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.08),
       var(--elev-1);
-  }
-
-  .glass {
-    backdrop-filter: blur(var(--blur-glass)) saturate(180%);
   }
 
   .glass-raised {
@@ -96,14 +88,9 @@
   }
 
   /*
-   * Liquid glass: the backdrop is refracted through an SVG displacement map
-   * (#liquid-glass, mounted once by <LiquidFilter/>) and lit with a specular
-   * rim. Reserved for a few hero surfaces because it costs GPU time. The plain
-   * blur declaration comes first so engines without url() support keep it.
+   * Liquid glass: a card lit with a specular rim, for a few hero surfaces.
    */
   .liquid {
-    backdrop-filter: blur(calc(var(--blur-glass) * 0.5)) saturate(200%);
-    backdrop-filter: url(#liquid-glass) blur(calc(var(--blur-glass) * 0.35)) saturate(200%);
     box-shadow:
       inset 0 1px 0 rgb(255 255 255 / 0.55),
       inset 0 -1px 0 rgb(255 255 255 / 0.12),
@@ -116,9 +103,7 @@
       inset 0 0 0 1px rgb(255 255 255 / 0.06),
       var(--elev-1);
   }
-  :root[data-glass='off'] .glass,
-  :root[data-glass='off'] .glass-raised,
-  :root[data-glass='off'] .liquid {
+  :root[data-glass='off'] .glass-raised {
     backdrop-filter: none;
   }
 

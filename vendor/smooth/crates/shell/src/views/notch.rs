@@ -30,6 +30,8 @@ const PHONE: char = '\u{E717}';
 const END: f32 = 10.0;
 const NEXT: f32 = 9.0;
 const PIC: f32 = 25.0;
+/// The picture of a message that is being said.
+const BIGGER: f32 = 30.0;
 const SIGN: f32 = 24.0;
 const NAME: f32 = 12.5;
 const LINE: f32 = 11.0;
@@ -53,6 +55,8 @@ const LOUD: f32 = 26.0;
 /// How many of a kind a card lists.
 const ROWS: usize = 3;
 const ROW: f32 = 44.0;
+/// How many notifications the history lists.
+const NOTES: usize = 5;
 
 /// The colours in it: black, whatever the theme is, or those of the other glass.
 pub fn palette(st: &State) -> Palette {
@@ -678,6 +682,7 @@ pub fn size(st: &State, sh: &Shared, f: &Face) -> (f32, f32) {
         Face::Rest if upright(st) => (core::UPRIGHT, 2.0 * TOP + stacked(&st.clock(minutes(st.now))).len() as f32 * 17.0),
         Face::Icons if upright(st) => (core::UPRIGHT, icons_high(st, &in_pill(st, &c)).ceil()),
         Face::Bubble(_) if upright(st) => (core::UPRIGHT, core::UPRIGHT),
+        Face::Open(Tab::Notes) if upright(st) => (core::TALL.0, PAD * 2.0 + HEAD + 8.0 + inside(st, sh, Tab::Notes)),
         Face::Open(tab @ (Tab::Day | Tab::One(Activity::Music | Activity::Events))) if upright(st) => {
             let song = *tab == Tab::One(Activity::Music) && track(st).is_some();
             (core::TALL.0, PAD * 2.0 + HEAD + 8.0 + if song { SONG } else { DAY_TALL })
@@ -689,7 +694,11 @@ pub fn size(st: &State, sh: &Shared, f: &Face) -> (f32, f32) {
         Face::Pill => (pill_width(sh, &in_pill(st, &c), false).ceil(), HIGH),
         Face::Moment => match moment(st, Instant::now()) {
             Some(Activity::Volume) => (236.0, HIGH),
-            Some(a) => item(st, &c, a, true).map_or((120.0, HIGH), |i| (pill_width(sh, &[i], true).ceil(), if a == Activity::Messages { 46.0 } else { HIGH })),
+            // The picture of a message is larger than the others, and the text must not pay for that.
+            Some(a) => item(st, &c, a, true).map_or((120.0, HIGH), |i| {
+                let w = pill_width(sh, &[i], true).ceil();
+                if a == Activity::Messages { (w + BIGGER - PIC, 46.0) } else { (w, HIGH) }
+            }),
             None => (120.0, HIGH),
         },
         Face::Grown => (CARD, letter_height(st, sh)),
@@ -720,7 +729,7 @@ pub fn radius(f: &Face) -> f32 {
 }
 /// The row with the small tabs is not worth its room for one of them.
 fn has_head(st: &State, tab: Tab) -> bool {
-    matches!(tab, Tab::Day | Tab::One(Activity::Music | Activity::Events)) || st.notch.places.tabs(tab.activity()).len() > 1
+    matches!(tab, Tab::Day | Tab::Notes | Tab::One(Activity::Music | Activity::Events)) || st.notch.places.tabs(tab.activity()).len() > 1
 }
 /// How high the card is without that row.
 fn inside(st: &State, sh: &Shared, tab: Tab) -> f32 {
@@ -728,6 +737,8 @@ fn inside(st: &State, sh: &Shared, tab: Tab) -> f32 {
     match tab {
         Tab::One(Activity::Music) if track(st).is_some() => DAY + LOUD,
         Tab::Day | Tab::One(Activity::Music | Activity::Events) => DAY,
+        // The newest ones, and the way to all of them.
+        Tab::Notes => st.notes.len().clamp(1, NOTES) as f32 * ROW + 8.0 + 32.0,
         Tab::One(a) => match a {
             Activity::Voice => 40.0 + 10.0 + 14.0 + 10.0 + 32.0,
             Activity::Timer => 56.0,
@@ -830,7 +841,7 @@ fn one(ui: &mut Ui, i: &Item, x: f32, w: f32, h: f32) {
     s.detail = i.line.clone();
     s.alt = Act::Open(What::Settings(Page::Notch));
     let pic = a.cut_left(PIC);
-    let size = if h > HIGH { 30.0 } else { PIC };
+    let size = if h > HIGH { BIGGER } else { PIC };
     let shift = (size - PIC).max(0.0);
     let r = pic.center(size, size).offset(shift / 2.0, 0.0);
     picture(
@@ -1043,8 +1054,12 @@ fn head(ui: &mut Ui, mut a: Rect, open: Tab) {
     ui.p.icon(g::SETTINGS, set, 13.0, c.dim);
     ui.spot(set, tr("Settings"), 9.0, Act::Open(What::Settings(Page::Notch)));
     let mut tabs: Vec<Tab> = st.notch.places.tabs(open.activity()).into_iter().filter(|t| *t != Activity::Events).map(Tab::One).collect();
-    if !tabs.contains(&open) && open != Tab::Day && open != Tab::One(Activity::Events) {
+    if !tabs.contains(&open) && open != Tab::Day && open != Tab::Notes && open != Tab::One(Activity::Events) {
         tabs.insert(0, open);
+    }
+    // What came in before, as long as anybody reads notifications here.
+    if st.cfg.reads_notifications() {
+        tabs.push(Tab::Notes);
     }
     tabs.push(Tab::Day);
     // With many of them there is no room for a name in a narrow card.
@@ -1053,6 +1068,7 @@ fn head(ui: &mut Ui, mut a: Rect, open: Tab) {
         let on = t == open || t == Tab::Day && open == Tab::One(Activity::Events);
         let (gl, label) = match t {
             Tab::Day => (g::CALENDAR, tr("Today")),
+            Tab::Notes => (g::HISTORY, tr("Earlier")),
             Tab::One(a) => (glyph(a), name(a)),
         };
         let w = if on && named { ui.p.measure(label, 11.5, 600).ceil().min(150.0) + 36.0 } else { 28.0 };
@@ -1085,6 +1101,7 @@ fn card(ui: &mut Ui, tab: Tab) {
         Tab::One(Activity::Music) if upright(ui.st) && track(ui.st).is_some() => music_tall(ui, a),
         Tab::Day | Tab::One(Activity::Music | Activity::Events) if upright(ui.st) => day_tall(ui, a),
         Tab::Day | Tab::One(Activity::Events) => day(ui, a),
+        Tab::Notes => earlier(ui, a),
         Tab::One(what) => match what {
             Activity::Music => music(ui, a),
             Activity::Voice => voice(ui, a),
@@ -1571,11 +1588,17 @@ fn battery(ui: &mut Ui, mut a: Rect) {
     ui.text(&line, rect(a.x, a.cy() + 2.0, a.w, 17.0), 12.0, 400, c.dim);
 }
 
-/// A message in full. Its text gets up to four lines.
+/// Has the message that is being said more to say than fits into its line? Then it opens by itself, if that is wanted.
+pub fn long(st: &State, sh: &Shared) -> bool {
+    let Some((n, _)) = message(st).filter(|_| st.cfg.alerts.full) else { return false };
+    let wide = |s: &str, size, weight| sh.measure(s, size, weight, None).0 > most(1, true);
+    n.body.trim().contains('\n') || wide(&n.title, NAME, 600) || wide(&n.body, LINE, 400)
+}
+/// A message in full. Its text gets up to ten lines.
 const TEXT: f32 = 12.5;
 fn letter_text(st: &State, sh: &Shared) -> f32 {
     let one = sh.measure("Ag", TEXT, 400, Some(200.0)).1;
-    message(st).map_or(0.0, |(n, _)| if n.body.is_empty() { 0.0 } else { sh.measure(&n.body, TEXT, 400, Some(CARD - PAD * 2.0 - 8.0)).1.min(one * 4.0).ceil() })
+    message(st).map_or(0.0, |(n, _)| if n.body.is_empty() { 0.0 } else { sh.measure(&n.body, TEXT, 400, Some(CARD - PAD * 2.0 - 8.0)).1.min(one * 10.0).ceil() })
 }
 fn letter_height(st: &State, sh: &Shared) -> f32 {
     let text = letter_text(st, sh);
@@ -1620,6 +1643,37 @@ fn letter(ui: &mut Ui, mut a: Rect) {
         all.insert(0, (None, tr("Open").to_string(), Kind::Primary, Act::NoteOpen(n.id)));
     }
     keys(ui, row, all);
+}
+
+/// What came in before: the newest first, each opens what it is about.
+fn earlier(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = a.cut_bottom(32.0);
+    a.cut_bottom(8.0);
+    if st.notes.is_empty() {
+        ui.center(tr("No notifications"), a, 12.5, 400, c.dim);
+    }
+    for n in st.notes.iter().take(NOTES) {
+        let row = a.cut_top(ROW);
+        let mut r = row.inset(4.0, 4.0);
+        ui.spot(row.inset(-2.0, 1.0), &format!("{}: {}. {}", n.app, n.title, n.body), 11.0, Act::NoteOpen(n.id));
+        picture(ui, &Pic::Sender(n), r.cut_left(32.0).center(30.0, 30.0));
+        r.cut_left(11.0);
+        ui.icon_button(r.cut_right(26.0).center(24.0, 24.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+        r.cut_right(4.0);
+        let ago = super::home::ago(st, n.at);
+        let w = ui.p.measure(&ago, 11.0, 400).ceil() + 4.0;
+        let mut top = rect(r.x, r.cy() - 17.0, r.w, 18.0);
+        ui.right(&ago, top.cut_right(w), 11.0, 400, c.faint);
+        top.cut_right(6.0);
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, top, 13.0, 600, c.text);
+        ui.text(&n.body.replace('\n', " "), rect(r.x, r.cy() + 1.0, r.w, 16.0), 11.5, 400, c.dim);
+    }
+    let mut row = vec![(None, tr("All notifications").to_string(), Kind::Normal, Act::Open(st.day()))];
+    if !st.notes.is_empty() {
+        row.push((None, tr("Clear everything").to_string(), Kind::Quiet, Act::NotesClear));
+    }
+    keys(ui, all, row);
 }
 
 /// Everything that is painted from, as text: as long as it stays the same, nothing is painted again.
@@ -1678,7 +1732,8 @@ pub fn facts(st: &State, f: &Face) -> String {
                     minutes(st.now),
                     track(st).map(|t| (&t.title, t.now() as i64, t.playing, t.can_next, t.can_prev)),
                     st.voice.as_ref().map(|v| (v.level, v.muted, v.since.elapsed().as_secs())),
-                    message(st).map(|m| (&m.0.body, m.1))
+                    message(st).map(|m| (&m.0.body, m.1)),
+                    (*f == Face::Open(Tab::Notes)).then(|| st.notes.iter().map(|n| n.id).collect::<Vec<_>>())
                 )
             );
             if *f == Face::Open(Tab::One(Activity::Music)) {

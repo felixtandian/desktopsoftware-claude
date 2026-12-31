@@ -79,6 +79,13 @@ fn shortcuts(dir: &Path) -> Vec<PathBuf> {
     v.sort();
     v
 }
+/// Utility: one for each game that is there. Whatever else Steam writes beside them says nothing of new games.
+fn manifests(dir: &Path) -> Vec<PathBuf> {
+    let ours = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("acf"));
+    let mut v: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|f| f.path()).filter(ours).collect();
+    v.sort();
+    v
+}
 fn desktops() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known_dir)
 }
@@ -797,18 +804,18 @@ pub fn write_link(at: &Path, exe: &str, args: &str, about: &str) -> Result<()> {
 
 enum Source {
     Dir(HANDLE),
-    /// Files come and go there all day, so only the shortcuts among them are news.
-    Desktop(HANDLE, PathBuf, Vec<PathBuf>),
+    /// Files come and go there all day, so only some of them are news: the shortcuts on the desktop, the games of Steam.
+    Listed(HANDLE, PathBuf, Vec<PathBuf>, fn(&Path) -> Vec<PathBuf>),
     Reg(HKEY, HANDLE),
 }
 impl Source {
     fn dir(path: &Path, subtree: bool) -> Option<Source> {
         Source::changes(path, subtree).map(Source::Dir)
     }
-    fn desktop(path: PathBuf) -> Option<Source> {
+    fn listed(path: PathBuf, list: fn(&Path) -> Vec<PathBuf>) -> Option<Source> {
         let h = Source::changes(&path, false)?;
-        let there = shortcuts(&path);
-        Some(Source::Desktop(h, path, there))
+        let there = list(&path);
+        Some(Source::Listed(h, path, there, list))
     }
     fn changes(path: &Path, subtree: bool) -> Option<HANDLE> {
         let h = unsafe { FindFirstChangeNotificationW(&HSTRING::from(path.as_os_str()), subtree, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) }.ok()?;
@@ -828,19 +835,19 @@ impl Source {
     }
     fn handle(&self) -> HANDLE {
         match self {
-            Source::Dir(h) | Source::Desktop(h, ..) | Source::Reg(_, h) => *h,
+            Source::Dir(h) | Source::Listed(h, ..) | Source::Reg(_, h) => *h,
         }
     }
     /// Has something happened that matters?
     fn news(&mut self) -> bool {
-        let Source::Desktop(_, path, was) = self else { return true };
-        let now = shortcuts(path);
+        let Source::Listed(_, path, was, list) = self else { return true };
+        let now = list(path);
         std::mem::replace(was, now) != *was
     }
     fn arm(&self) -> bool {
         unsafe {
             match self {
-                Source::Dir(h) | Source::Desktop(h, ..) => FindNextChangeNotification(*h).is_ok(),
+                Source::Dir(h) | Source::Listed(h, ..) => FindNextChangeNotification(*h).is_ok(),
                 Source::Reg(key, event) => RegNotifyChangeKeyValue(*key, false, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, Some(*event), true).is_ok(),
             }
         }
@@ -850,7 +857,7 @@ impl Drop for Source {
     fn drop(&mut self) {
         unsafe {
             match self {
-                Source::Dir(h) | Source::Desktop(h, ..) => {
+                Source::Dir(h) | Source::Listed(h, ..) => {
                     let _ = FindCloseChangeNotification(*h);
                 }
                 Source::Reg(key, event) => {
@@ -901,9 +908,9 @@ pub fn watch(post: Post<()>) {
             }
         }
         for dir in steam_dirs() {
-            sources.extend(Source::dir(&dir, false));
+            sources.extend(Source::listed(dir, manifests));
         }
-        sources.extend(desktops().filter_map(Source::desktop));
+        sources.extend(desktops().filter_map(|d| Source::listed(d, shortcuts)));
         const PACKAGES: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
         for (root, path) in [(HKEY_CURRENT_USER, PACKAGES), (HKEY_CURRENT_USER, TASKBAND)].into_iter().chain(LISTS) {
             sources.extend(Source::reg(root, path));
@@ -977,10 +984,23 @@ mod tests {
     fn other_files_on_the_desktop_are_no_news() {
         let dir = std::env::temp_dir().join(format!("smooth-desktop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let mut s = Source::desktop(dir.clone()).unwrap();
+        let mut s = Source::listed(dir.clone(), shortcuts).unwrap();
         std::fs::write(dir.join("a.png"), "").unwrap();
         assert!(!s.news());
         std::fs::write(dir.join("Game.LNK"), "").unwrap();
+        assert!(s.news() && !s.news());
+        drop(s);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// Utility: Steam writes and renames files beside them with every start and download.
+    #[test]
+    fn only_another_game_of_steam_is_news() {
+        let dir = std::env::temp_dir().join(format!("smooth-steam-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Source::listed(dir.clone(), manifests).unwrap();
+        std::fs::write(dir.join("libraryfolders.vdf.tmp"), "").unwrap();
+        assert!(!s.news());
+        std::fs::write(dir.join("appmanifest_440.acf"), "").unwrap();
         assert!(s.news() && !s.news());
         drop(s);
         std::fs::remove_dir_all(&dir).unwrap();

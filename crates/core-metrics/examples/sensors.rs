@@ -6,6 +6,7 @@
 
 fn main() {
     let mut sampler = core_metrics::Sampler::new();
+    sampler.set_graphics(core_metrics::Graphics::All);
     sampler.set_frame_counting(true);
     for _ in 0..8 {
         std::thread::sleep(std::time::Duration::from_secs(1));

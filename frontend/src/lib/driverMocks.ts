@@ -1,4 +1,4 @@
-// Deterministic Driver Booster mocks for browser-only UI work (`?mockBridge=1`).
+// Deterministic Driver Updater mocks for browser-only UI work (`?mockBridge=1`).
 import { mockEmit } from './events';
 import type {
   BackupManifest,

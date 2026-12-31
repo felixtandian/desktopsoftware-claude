@@ -77,14 +77,19 @@ fn rest(w: Wish, idle: u32) -> (bool, Duration) {
 fn keep(from: &Receiver<Wish>) {
     let Ok(mut w) = from.recv() else { return };
     let mut plain = false;
+    // Utility: finding the desktop means looking through windows, so only when something is to change, and now and then.
+    let mut done: Option<(bool, std::time::Instant)> = None;
     loop {
         while let Ok(n) = from.try_recv() {
             w = n;
         }
         let (gone, wait) = rest(w, idle());
-        if let Some(d) = Desk::find().filter(|d| d.marked() != gone && (!gone || d.visible())) {
+        let due = done.is_none_or(|(was, at)| was != gone || at.elapsed() > Duration::from_secs(3));
+        done = done.filter(|_| !due).or(Some((gone, std::time::Instant::now())));
+        if let Some(d) = due.then(Desk::find).flatten().filter(|d| d.marked() != gone && (!gone || d.visible())) {
             // Utility: whoever comes back wants to see them now. For the way in, pictures of the whole screen would have to be
             // taken first, and that is felt.
+            done = None;
             let quiet = !gone || !w.smooth || !w.awake || plain || busy();
             // Whoever touches the mouse meanwhile turns it round.
             let still = || match w.mode {

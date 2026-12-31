@@ -75,14 +75,9 @@ impl App {
                     self.open_menu(What::Menu(Menu::Affinity(w)), at.monitor, at.x, at.y);
                 }
             }
-            Do::Dump(w, file) => {
-                self.say(tr("Writing the memory of {} to a file").replace("{}", &file).as_str(), "");
-                let post = self.link.clone();
-                util::thread("dump", move || post.send(crate::jobs::Msg::Dumped(file.clone(), procs::dump(w, &file))));
-            }
             Do::Properties(p) => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 util::thread("properties", move || {
                     procs::properties(&p);
                 });
@@ -102,7 +97,7 @@ impl App {
             Do::Disconnect(session) => done = procs::disconnect(session),
             Do::Run => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 util::thread("run", || {
                     taskbar::run_dialog();
                 });
@@ -117,7 +112,7 @@ impl App {
 
 impl App {
     pub fn show_desktop(&mut self) {
-        self.close(false);
+        self.turn_away();
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
         }
@@ -132,7 +127,7 @@ impl App {
             Act::Open(What::Menu(m)) => {
                 // A menu of the bar has nothing to do with the panel that is open next to it.
                 if matches!(at.slot, Slot::Bar(i) if self.panel().is_some_and(|p| grows_from(&self.st, p) != Some(i))) {
-                    self.close(false);
+                    self.turn_away();
                 }
                 if m == Menu::Search {
                     self.load_browsers();
@@ -155,7 +150,7 @@ impl App {
             }
             Act::Close => self.close(true),
             Act::WindowsStart => {
-                self.close(false);
+                self.turn_away();
                 if !self.run.hands_off {
                     smooth_platform::keys::open_their_start();
                 }
@@ -225,7 +220,7 @@ impl App {
                 p.move_out(id, &app);
             }),
             Act::StartPicture => {
-                self.close(false);
+                self.turn_away();
                 let link = self.link.clone();
                 util::thread("picture", move || {
                     if let Some(p) = crate::pick::file() {
@@ -240,7 +235,7 @@ impl App {
             }
             Act::Uninstall(id) => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 if let Some(a) = self.st.app(&id).cloned() {
                     if matches!(a.remove, Remove::Package(_)) {
                         self.say(&tr("Uninstalling {}").replace("{}", &a.name), "");
@@ -250,7 +245,7 @@ impl App {
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
             Act::ChooseIcon(id) => {
-                self.close(false);
+                self.turn_away();
                 jobs::choose_icon(&self.link, id);
             }
             Act::ResetIcon(id) => self.set(|c| {
@@ -279,7 +274,7 @@ impl App {
             Act::Desk(d) => self.desk_do(d),
             Act::Notch(d) => self.notch_do(d, at),
             Act::Window(h) => {
-                self.close(false);
+                self.turn_away();
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
@@ -455,6 +450,16 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::BluetoothPower(on));
                 self.dirty |= topic::NET;
             }
+            Act::Device(id, connect) => {
+                let _ = self.to.net.send(net::Cmd::Ask(id, connect));
+            }
+            Act::Display(show) => {
+                self.st.displays.0 = Some(show);
+                self.dirty |= topic::VIEW;
+                if !self.run.hands_off {
+                    jobs::display(&self.link, show);
+                }
+            }
             Act::Connect(ssid, ask) => {
                 if ask {
                     self.st.drafts.insert(Field::WifiPassword, TextBox::default());
@@ -544,7 +549,7 @@ impl App {
             }
             Act::Url(u) => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 let shot = u.starts_with("ms-screenclip:");
                 util::thread("open", move || {
                     if shot {
@@ -556,14 +561,14 @@ impl App {
             }
             Act::Setting(p) => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 util::thread("open", move || {
                     smooth_platform::tasks::open(&p);
                 });
             }
             Act::Reveal(p) => {
                 self.expect();
-                self.close(false);
+                self.turn_away();
                 util::thread("open", move || util::reveal(&p));
             }
             Act::Copy(t) => {
@@ -601,14 +606,10 @@ impl App {
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
-                if let (Some(r), false) = (self.st.update.newer().cloned(), self.st.update.busy()) {
-                    self.st.update.stage = Stage::Fetching(0.0);
-                    self.dirty |= topic::UPDATE;
-                    crate::update::fetch(&self.link, r, self.run.trial);
-                }
+                // Utility: the app does that.
             }
             Act::ColorPicker => {
-                self.close(false);
+                self.turn_away();
                 crate::pick::colour(&self.link);
             }
             Act::Quit => {
@@ -643,18 +644,18 @@ impl App {
         };
         match front.filter(|_| !away) {
             Some(i) if w.len() == 1 => {
-                self.close(false);
+                self.turn_away();
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
             Some(_) => {
-                self.close(false);
+                self.turn_away();
                 self.poke(id, Poke::Hop(STEP));
                 // The one at the very back comes next, so clicking again goes through all of them.
                 wins::activate(*w.last().unwrap());
             }
             None => {
-                self.close(false);
+                self.turn_away();
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
             }
@@ -663,7 +664,7 @@ impl App {
     /// A click on a notification whose program finds the right place by itself, and comes to the front there.
     fn hand_over(&mut self, aumid: String, app: &str, click: Click) {
         self.expect();
-        self.close(false);
+        self.turn_away();
         let (link, app) = (self.link.clone(), app.to_owned());
         util::thread("click", move || {
             if !notify::clicked(&aumid, &click) {
@@ -678,7 +679,7 @@ impl App {
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
             return self.launch(id.to_string(), false);
         };
-        self.close(false);
+        self.turn_away();
         self.poke(id, Poke::Hop(STEP));
         wins::activate(w);
     }
@@ -729,7 +730,7 @@ impl App {
             return self.open(What::Widget(smooth_core::config::Island::TaskManager), monitor, None);
         }
         self.expect();
-        self.close(false);
+        self.turn_away();
         self.starts(&id);
         self.was_used(&id);
         util::thread("launch", move || {

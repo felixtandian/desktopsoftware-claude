@@ -19,6 +19,8 @@ import { GROUP_LABEL, GROUP_ORDER, ROUTES, routeFor } from '../app-shell/routes'
 import type { AppMode, RouteDef, RouteGroup } from '../app-shell/routes';
 import { Badge } from '../ui/Display';
 import { RingGauge } from '../ui/RingGauge';
+import { useNewOn } from '../../stores/highlights';
+import { NewCount } from '../ui/NewMark';
 import { Tooltip } from '../ui/Tooltip';
 
 const WIDE = 248;
@@ -45,7 +47,7 @@ const GROUP_ICON: Record<RouteGroup, typeof Gauge> = {
   clean: Trash2,
   optimize: SlidersHorizontal,
   activity: History,
-  booster: Rocket,
+  drivers: Rocket,
   care: ShieldCheck,
   desktop: PanelsTopLeft,
   see: PanelsTopLeft,
@@ -61,6 +63,7 @@ const GROUP_ICON: Record<RouteGroup, typeof Gauge> = {
  * the panel's right edge.
  */
 function TreeChild({ route, last, active, badge, onSelect }: { route: RouteDef; last: boolean; active: boolean; badge: string | undefined; onSelect: () => void }) {
+  const fresh = useNewOn({ view: route.id });
   return (
     <li className="relative pl-[18px]">
       {!last && <span aria-hidden className="absolute bottom-0 left-0 top-0 w-px" style={{ background: 'var(--tree-line)' }} />}
@@ -76,6 +79,7 @@ function TreeChild({ route, last, active, badge, onSelect }: { route: RouteDef; 
         className={cn(
           'relative -mr-2.5 flex h-9 w-[calc(100%+10px)] items-center gap-2 rounded-l-[11px] pl-3 pr-4 text-left text-[13px] outline-none transition-colors',
           active ? 'font-semibold text-text' : 'font-medium text-muted hover:text-text',
+          fresh > 0 && 'is-new',
         )}
       >
         {active && (
@@ -88,6 +92,7 @@ function TreeChild({ route, last, active, badge, onSelect }: { route: RouteDef; 
           />
         )}
         <span className="relative flex-1 truncate">{route.label}</span>
+        <NewCount count={fresh} className="relative" />
         {route.soon && (
           <span className="relative rounded-full px-1.5 text-[9.5px] font-semibold uppercase tracking-wider text-faint" style={{ background: 'var(--surface-sunken)' }}>
             Soon
@@ -128,18 +133,26 @@ function HealthCard({ expanded }: { expanded: boolean }) {
   );
 }
 
+/** New things on the pages of a group that is closed. */
+function GroupCount({ views }: { views: ViewId[] }) {
+  return <NewCount count={useNewOn({ views })} />;
+}
+
 /** `short` is what fits on the button; `label` is the full name. */
 const MODES: { mode: AppMode; label: string; short: string; icon: typeof LayoutGrid }[] = [
   { mode: 'utility', label: 'Utility', short: 'Utility', icon: LayoutGrid },
-  { mode: 'drivers', label: 'Driver Booster', short: 'Booster', icon: Rocket },
+  { mode: 'drivers', label: 'Driver Updater', short: 'Drivers', icon: Rocket },
   { mode: 'widgets', label: 'Widgets', short: 'Widgets', icon: PanelsTopLeft },
 ];
+/** Those this edition has pages for. */
+const HERE = MODES.filter(({ mode }) => ROUTES.some((route) => route.mode === mode));
 
 /**
- * Utility / Driver Booster / Widgets switch. Wide: a pill with the labels and
+ * Utility / Driver Updater / Widgets switch. Wide: a pill with the labels and
  * a gliding thumb. Narrow: stacked icon buttons with the same thumb.
  */
 function ModeSwitch({ expanded }: { expanded: boolean }) {
+  const fresh = { utility: useNewOn({ mode: 'utility' }), drivers: useNewOn({ mode: 'drivers' }), widgets: useNewOn({ mode: 'widgets' }) };
   const mode = useUiStore((s) => s.mode);
   const switchMode = useUiStore((s) => s.switchMode);
   const driverIssues = issueCount(useDriverStore((s) => s.report));
@@ -150,7 +163,7 @@ function ModeSwitch({ expanded }: { expanded: boolean }) {
       className={cn('relative mb-1 flex gap-1 rounded-[14px] p-1', expanded ? 'flex-row' : 'flex-col')}
       style={{ background: 'var(--surface-sunken)' }}
     >
-      {MODES.map(({ mode: value, label, short, icon: Icon }) => {
+      {HERE.map(({ mode: value, label, short, icon: Icon }) => {
         const active = mode === value;
         const button = (
           <button
@@ -158,7 +171,7 @@ function ModeSwitch({ expanded }: { expanded: boolean }) {
             type="button"
             role="radio"
             aria-checked={active}
-            aria-label={label}
+            aria-label={fresh[value] > 0 ? `${label}, ${fresh[value]} new` : label}
             title={expanded && short !== label ? label : undefined}
             onClick={() => switchMode(value)}
             className={cn(
@@ -167,6 +180,7 @@ function ModeSwitch({ expanded }: { expanded: boolean }) {
               // full-width button; flex-1 there would zero its height.
               expanded ? 'h-8 flex-1' : 'h-9 w-full shrink-0',
               active ? 'text-text' : 'text-faint hover:text-text',
+              fresh[value] > 0 && 'is-new',
             )}
           >
             {active && (
@@ -184,7 +198,8 @@ function ModeSwitch({ expanded }: { expanded: boolean }) {
               <Icon size={14} strokeWidth={active ? 2.2 : 1.9} className={cn('relative shrink-0', active && 'text-accent')} aria-hidden />
             )}
             {expanded && <span className="relative truncate">{short}</span>}
-            {value === 'drivers' && driverIssues > 0 && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />}
+            <NewCount count={fresh[value]} className="absolute -right-1 -top-1.5 z-10" />
+            {value === 'drivers' && driverIssues > 0 && fresh.drivers === 0 && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />}
           </button>
         );
         return expanded ? (
@@ -199,7 +214,7 @@ function ModeSwitch({ expanded }: { expanded: boolean }) {
   );
 }
 
-/** Bottom card in Driver Booster mode: the result of the last scan. */
+/** Bottom card in Driver Updater mode: the result of the last scan. */
 function DriverCard({ expanded }: { expanded: boolean }) {
   const navigate = useUiStore((s) => s.navigate);
   const report = useDriverStore((s) => s.report);
@@ -303,9 +318,9 @@ export function Sidebar() {
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={mode}
-            initial={{ opacity: 0, x: slideOf(mode), filter: 'blur(4px)' }}
-            animate={{ opacity: 1, x: 0, filter: 'blur(0px)', transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
-            exit={{ opacity: 0, x: -slideOf(mode), filter: 'blur(4px)', transition: { duration: 0.14 } }}
+            initial={{ opacity: 0, x: slideOf(mode) }}
+            animate={{ opacity: 1, x: 0, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } }}
+            exit={{ opacity: 0, x: -slideOf(mode), transition: { duration: 0.14 } }}
             className={cn(
               'flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden',
               // The narrow rail has no room for a scrollbar; it still scrolls.
@@ -342,6 +357,7 @@ export function Sidebar() {
                 >
                   <GroupIcon size={17} strokeWidth={1.9} className={cn('shrink-0', containsActive && 'text-accent')} aria-hidden />
                   <span className="flex-1 truncate">{GROUP_LABEL[group]}</span>
+                  {!open && <GroupCount views={routes.map((route) => route.id)} />}
                   <motion.span animate={{ rotate: open ? 180 : 0 }} transition={springSnappy} className="text-faint">
                     <ChevronDown size={14} aria-hidden />
                   </motion.span>

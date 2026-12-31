@@ -245,11 +245,12 @@ fn definition(sid: &str, exe: &Path, dir: &Path) -> String {
         escape(&exe.to_string_lossy()),
         escape(&dir.to_string_lossy()),
     );
+    let name = escape(core_model::APP_NAME);
     format!(
         r#"<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Starts Windows All-in-One Utility as administrator when you sign in. Turn it off in the app: Settings, Start with Windows.</Description>
+    <Description>Starts {name} as administrator when you sign in. Turn it off in the app: Settings, Start with Windows.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>

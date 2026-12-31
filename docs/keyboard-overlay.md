@@ -78,19 +78,18 @@ The state of a lock key is told only for a lock key that is shown.
   where it would be.
 - Windows promises a background program no up-to-date state of the lock keys
   (see below). If one is ever shown the wrong way round, press it twice.
-- Each monitor besides the main one costs one more web view page: roughly 35 to
-  65 MB (measured with headless Edge, not with the app itself).
 
 ## How it works
 
-- The keys and the performance statistics are drawn by the same click-through
-  windows (`index.html#overlay`), one per monitor that has either (`overlay`,
-  `overlay-2`, ...), in the same WebView2 browser processes. A window is not
-  tied to a monitor: when the choice or the mouse changes, the one no longer
-  needed moves (without hiding, so nothing takes the focus). While following,
-  a window left over stays, empty, for the way back. One window across all monitors was
-  not used: a web view has one scale, which is wrong with mixed scaling, and
-  the surface would cover the gaps and monitors that were not chosen.
+- The keys and the performance statistics are drawn by the app itself, with Direct2D
+  in memory (`crates/app/src/hud`). Until 1.6.1 they were a web page, and the browser
+  engine stayed for it: over 100 MB. Both together take about 11 MB now.
+- Each has a layered, click-through window on each monitor that shows it, as large as
+  what it draws, on one thread that exists only while there is something to show. Such a
+  window never takes the focus, so it can come and go over a game.
+- The preview on the page is still drawn by the page. `frontend/src/keyboard/places.test.ts`
+  writes down where everything goes, and `the_page_has_the_same_places` in
+  `hud/layout.rs` checks that the overlay agrees.
 - Monitors plugged in or out and a moved taskbar arrive as `WM_DISPLAYCHANGE`
   and `WM_SETTINGCHANGE` on a hidden window of its own thread, which exists only
   while the statistics or keys are on or the Keyboard page is open.
@@ -129,8 +128,7 @@ The state of a lock key is told only for a lock key that is shown.
 ## Hidden while nobody is there
 
 `hideIdle`, for the keys and for the statistics each: they fade out after the idle time of the widgets
-(`desktopIconsAfter`) and are back within a tenth of a second. `crates/app/src/idle.rs` tells the HUD windows with
-`overlay://idle`; its thread exists only while something is on the screen that wants this. The windows stay open and
-draw nothing, so none can take the focus from a game when it comes back.
+(`desktopIconsAfter`) and are back within a tenth of a second. The thread of `crates/app/src/idle.rs` exists only
+while something is on the screen that wants this, and tells the overlay.
 
 A gamepad is no input for Windows. So nothing fades while the window in front fills its monitor.

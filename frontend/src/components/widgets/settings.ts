@@ -17,7 +17,7 @@ type KeysOf<V> = { [K in OptionKey]: WidgetOptions[K] extends V ? K : never }[Op
 /** Controls that are more than a switch, a choice or a slider (SettingControl.tsx). */
 export type OwnControl =
   | 'idleOverlays' | 'accent' | 'barColour' | 'startIcon' | 'idleLyrics' | 'language' | 'name' | 'font' | 'github' | 'town' | 'calendars' | 'aiSources' | 'hiddenApps' | 'muted'
-  | 'searchBrowser' | 'screens' | 'idleScreens' | 'lockScreenPlace' | 'islands' | 'desk' | 'downloadSources' | 'glassNamed' | 'glassWindows' | 'glassPrograms' | 'autostart' | 'switcherStyle' | 'activities' | 'tryNotch' | 'groups';
+  | 'gauges' | 'searchBrowser' | 'screens' | 'idleScreens' | 'lockScreenPlace' | 'islands' | 'desk' | 'downloadSources' | 'glassNamed' | 'glassWindows' | 'glassPrograms' | 'autostart' | 'switcherStyle' | 'activities' | 'tryNotch' | 'groups';
 
 export type Control =
   | { kind: 'toggle'; key: KeysOf<boolean> }
@@ -118,6 +118,7 @@ export const SETTING_PAGES: SettingPage[] = [
             needs: { ok: ({ hide }) => hide === 'never', text: 'Only for a bar that never hides.', fix: { label: 'Never hide it', patch: { hide: 'never' } } },
           }),
           toggle('appsInMiddle', 'Keep the apps in the middle', { hint: 'Always in the middle of the screen. When one side is full, the widgets at its end move to the other side.', words: 'centre center align balance taskbar icons' }),
+          toggle('atEdges', 'Widgets at the edges', { hint: 'The apps and the greeting stay in the middle. The other widgets move to the left and the right edge, like on the Windows taskbar.', words: 'snap left right corner spread taskbar islands side' }),
         ],
       },
       {
@@ -167,6 +168,8 @@ export const SETTING_PAGES: SettingPage[] = [
         title: 'More',
         settings: [
           toggle('trayAuto', 'Show new tray icons by themselves', { hint: 'Those you switch off in quick settings stay off.', words: 'background automatic pin notification area systray' }),
+          toggle('trayFolded', 'Fold the icons in the background', { hint: 'Quick settings show only how many there are. The arrow beside them does the same.', words: 'minimise minimize hide collapse tray apps list quick settings win a' }),
+          own('gauges', ['gauges'], 'Bars of the task manager', { wide: true, hint: 'What the Task Manager widget shows on the bar, from left to right.', words: 'gpu graphics cpu processor memory ram disk order reorder task manager widget', needs: { ok: ({ islands }) => islands.includes('task-manager'), text: 'The task manager is not on the bar. You switch it on above.' } }),
           toggle('floatingPanels', 'Floating panels', { hint: 'Panels open above the bar, so nothing on it moves.', words: 'popover' }),
           choose('diskShows', 'On the disk widget', [['free', 'Free space'], ['activity', 'Activity']], {
             words: 'disks', needs: { ok: ({ islands }) => islands.includes('disk'), text: 'Disks are not on the bar now.' },
@@ -391,6 +394,7 @@ export const SETTING_PAGES: SettingPage[] = [
         title: 'In the pill',
         settings: [
           toggle('alertsInPill', 'Show them in the pill', { hint: 'New notifications appear in the middle of the bar.', words: 'banner' }),
+          toggle('alertsFull', 'Open long notifications', { hint: 'So that you can read all of the text: in the pill, at the top of the screen and in the motion island. Long ones also stay a little longer.', words: 'expand full text whole read message cut off truncated' }),
           choose('alertSeconds', 'For how long', [[4, '4 s'], [6, '6 s'], [10, '10 s'], [20, '20 s']], { words: 'seconds time', needs: IN_PILL }),
           toggle('loginCodes', 'Offer login codes', { hint: 'A code from a message is one click from the clipboard.', words: 'otp 2fa verification' }),
           toggle('screenshots', 'Screenshots', { hint: 'They wait in the pill for a moment, to be dragged where you need them.', words: 'pill drag picture' }),

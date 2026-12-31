@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::settings::SettingsStore;
 
@@ -151,7 +150,7 @@ fn notify_if_backgrounded(app: &AppHandle, title: &str, body: &str) {
     if focused {
         return;
     }
-    if let Err(error) = app.notification().builder().title(title).body(body).show() {
+    if let Err(error) = crate::toast::show(app, title, body) {
         tracing::debug!(%error, "desktop notification failed");
     }
 }

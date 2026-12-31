@@ -66,6 +66,11 @@ impl Line {
         self.waits.clear();
     }
 }
+/// How much longer one stays that has more to say than a line.
+fn reading(body: &str) -> Duration {
+    let more = body.chars().count().saturating_sub(60) as u64;
+    Duration::from_millis((more * 45).min(9000))
+}
 fn ours(t: &Toast) -> bool {
     t.note.aumid.is_empty() && t.note.app == smooth_core::NAME
 }
@@ -97,8 +102,10 @@ impl App {
         }
     }
     fn begin(&mut self, mut t: Toast, time: Duration) {
+        let time = time + if self.st.cfg.alerts.full { reading(&t.note.body) } else { Duration::ZERO };
         t.until = Instant::now() + time;
         self.st.toast = Some(t);
+        self.st.said_more = crate::views::bar::said_more(&self.st, &self.gfx.shared);
         self.st.note_held = false;
         self.place_note();
         // On the island at the top another time may be set.
@@ -131,6 +138,7 @@ impl App {
     pub fn note_gone(&mut self) {
         self.cancel(Tick::Note);
         (self.st.toast, self.st.note_held, self.st.note_step) = (None, false, Step::Said);
+        self.st.said_more = 0.0;
         self.dirty |= topic::NOTES;
         if self.st.line.len() > 0 {
             // Up first, then down.
@@ -184,6 +192,12 @@ mod tests {
             said.push((t.note.app, time));
         }
         assert_eq!(said, [(smooth_core::NAME.to_string(), SHORT), ("mail".into(), SHORT), ("chat".into(), long)], "the last one has all the time");
+    }
+    #[test]
+    fn long_ones_stay_longer() {
+        assert_eq!(reading("See you at eight"), Duration::ZERO);
+        assert!(reading(&"word ".repeat(40)) > Duration::from_secs(5));
+        assert_eq!(reading(&"word ".repeat(4000)), Duration::from_secs(9), "not for ever");
     }
     #[test]
     fn a_flood_leaves_the_newest() {

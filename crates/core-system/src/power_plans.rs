@@ -39,14 +39,12 @@ pub struct RemovedPlan {
 /// Ultimate Performance (hidden by default on many machines).
 pub const ULTIMATE_PERFORMANCE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 
-fn powercfg_exe() -> String {
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_owned());
-    format!(r"{root}\System32\powercfg.exe")
-}
-
 /// Lists all power plans, marking the active one.
 pub fn list() -> Vec<PowerPlan> {
-    let Ok(output) = crate::os::hidden_command(powercfg_exe()).arg("/L").output() else {
+    let Ok(output) = crate::os::hidden_command(crate::os::windows_tool("powercfg"))
+        .arg("/L")
+        .output()
+    else {
         return Vec::new();
     };
     parse_plans(&String::from_utf8_lossy(&output.stdout))
@@ -80,8 +78,37 @@ fn find_guid(line: &str) -> Option<String> {
         .map(|token| token.to_ascii_lowercase())
 }
 
+/// Asks Windows itself: this runs every 20 seconds while a plan is pinned, and
+/// `powercfg` would be a new process each time.
+#[cfg(windows)]
+fn active_from_windows() -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::System::Power::PowerGetActiveScheme;
+    let mut found = std::ptr::null_mut();
+    let status = unsafe { PowerGetActiveScheme(std::ptr::null_mut(), &mut found) };
+    if status != 0 || found.is_null() {
+        return None;
+    }
+    let guid = unsafe { *found };
+    unsafe { LocalFree(found.cast()) };
+    let [a, b, c, d, e, f, g, h] = guid.data4;
+    Some(format!(
+        "{:08x}-{:04x}-{:04x}-{a:02x}{b:02x}-{c:02x}{d:02x}{e:02x}{f:02x}{g:02x}{h:02x}",
+        guid.data1, guid.data2, guid.data3
+    ))
+}
+
+#[cfg(not(windows))]
+fn active_from_windows() -> Option<String> {
+    None
+}
+
 /// GUID of the currently active plan.
 pub fn active_guid() -> Option<String> {
+    active_from_windows().or_else(active_from_list)
+}
+
+fn active_from_list() -> Option<String> {
     list()
         .into_iter()
         .find(|plan| plan.active)
@@ -93,7 +120,7 @@ pub fn set_active(guid: &str) -> Result<(), String> {
     if !is_guid(guid) {
         return Err(format!("invalid power plan id: {guid}"));
     }
-    let status = crate::os::hidden_command(powercfg_exe())
+    let status = crate::os::hidden_command(crate::os::windows_tool("powercfg"))
         .args(["/S", guid])
         .status()
         .map_err(|error| error.to_string())?;
@@ -106,7 +133,7 @@ pub fn set_active(guid: &str) -> Result<(), String> {
 
 /// Restores the Ultimate Performance plan and returns its GUID.
 pub fn enable_ultimate_performance() -> Result<(), String> {
-    let status = crate::os::hidden_command(powercfg_exe())
+    let status = crate::os::hidden_command(crate::os::windows_tool("powercfg"))
         .args(["-duplicatescheme", ULTIMATE_PERFORMANCE_GUID])
         .status()
         .map_err(|error| error.to_string())?;
@@ -119,7 +146,7 @@ pub fn enable_ultimate_performance() -> Result<(), String> {
 
 /// Runs powercfg and turns a non-zero exit into its own message.
 fn powercfg(args: &[&str]) -> Result<(), String> {
-    let output = crate::os::hidden_command(powercfg_exe())
+    let output = crate::os::hidden_command(crate::os::windows_tool("powercfg"))
         .args(args)
         .output()
         .map_err(|error| error.to_string())?;

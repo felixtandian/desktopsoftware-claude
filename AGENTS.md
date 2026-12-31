@@ -26,11 +26,11 @@ frontend.
 - `crates/core-*` - domain crates: metrics providers, cleaner/quarantine,
   debloat catalog + engine, startup/power/visual-effects services, storage,
   updater, the disk scanner and space analyzer (`core-files`), and
-  processes + Windows services (`core-process`), and Driver Booster
+  processes + Windows services (`core-process`), and Driver Updater
   (`core-drivers`: device inventory, Windows Update driver offers, Microsoft
   Update Catalog, newest drivers of the makers, program updates,
   pnputil backup/rollback, game components, hot fixes; see
-  `docs/driver-booster.md`), and Widgets (`core-widgets`: starts, stops and
+  `docs/driver-updater.md`), and Widgets (`core-widgets`: starts, stops and
   configures the widgets program; see `docs/widgets.md`).
 - `vendor/smooth` - the widgets program (`utility-widgets.exe`): the source of
   Smooth, GPL-3.0, with its own workspace. Keep it a separate program: never

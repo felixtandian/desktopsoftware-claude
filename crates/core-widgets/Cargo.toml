@@ -9,6 +9,7 @@ repository.workspace = true
 description = "Widgets: starts, stops and configures the widgets program built from vendor/smooth."
 
 [dependencies]
+core-model = { path = "../core-model" }
 core-system = { path = "../core-system" }
 serde.workspace = true
 serde_json.workspace = true

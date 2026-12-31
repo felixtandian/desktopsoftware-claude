@@ -37,10 +37,11 @@ import {
 import { lazy } from 'react';
 import type { ComponentType, LazyExoticComponent } from 'react';
 import type { ViewId } from '../../types/models';
+import { STORE } from '../../lib/edition';
 
 export type NavIcon = ComponentType<{ size?: number; className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>;
 
-export type RouteGroup = 'home' | 'monitor' | 'storage' | 'clean' | 'optimize' | 'activity' | 'booster' | 'care' | 'desktop' | 'see' | 'open' | 'work' | 'system';
+export type RouteGroup = 'home' | 'monitor' | 'storage' | 'clean' | 'optimize' | 'activity' | 'drivers' | 'care' | 'desktop' | 'see' | 'open' | 'work' | 'system';
 
 /** The sections of the app; each has its own sidebar. Settings is shared. */
 export type AppMode = 'utility' | 'drivers' | 'widgets';
@@ -72,7 +73,7 @@ export const GROUP_LABEL: Record<RouteGroup, string> = {
   clean: 'Clean',
   optimize: 'Optimize',
   activity: 'Activity',
-  booster: 'Driver Booster',
+  drivers: 'Driver Updater',
   care: 'Care',
   desktop: 'Desktop',
   see: 'What you see',
@@ -84,7 +85,7 @@ export const GROUP_LABEL: Record<RouteGroup, string> = {
 /** Sidebar order of the groups in each mode (system = Settings, pinned to the bottom). */
 export const GROUP_ORDER: Record<AppMode, RouteGroup[]> = {
   utility: ['home', 'monitor', 'storage', 'clean', 'optimize', 'activity'],
-  drivers: ['booster', 'care'],
+  drivers: ['drivers', 'care'],
   widgets: ['desktop', 'see', 'open', 'work'],
 };
 
@@ -95,7 +96,16 @@ export const MODE_HOME: Record<AppMode, ViewId> = { utility: 'dashboard', driver
 const named = <K extends string>(loader: () => Promise<Record<K, ComponentType>>, key: K) =>
   lazy(() => loader().then((module) => ({ default: module[key] })));
 
-export const ROUTES: RouteDef[] = [
+/**
+ * The Store edition runs from a package: no administrator rights, and what it writes to the registry nobody else sees.
+ * It also may not offer programs of others, and the Store itself has the updates and the news.
+ */
+const NOT_IN_THE_STORE: ViewId[] = [
+  'services', 'debloat', 'startup', 'effects', 'updater', 'changelog',
+  'driverScan', 'programs', 'driverComponents', 'driverBackup', 'driverTools', 'driverHistory',
+];
+
+const EVERY_ROUTE: RouteDef[] = [
   {
     id: 'dashboard', mode: 'utility', label: 'Dashboard', group: 'home', icon: LayoutGrid,
     lead: 'Welcome back.', sub: "Here's how your PC is doing.",
@@ -217,19 +227,19 @@ export const ROUTES: RouteDef[] = [
     page: named(() => import('../changelog/ChangelogPage'), 'ChangelogPage'),
   },
   {
-    id: 'driverScan', mode: 'drivers', label: 'Scan', group: 'booster', icon: Radar,
-    lead: 'Driver Booster.', sub: 'Find outdated, missing and broken drivers.',
+    id: 'driverScan', mode: 'drivers', label: 'Scan', group: 'drivers', icon: Radar,
+    lead: 'Driver Updater.', sub: 'Find outdated, missing and broken drivers.',
     keywords: 'driver update outdated missing scan windows update whql gpu audio network',
     page: named(() => import('../drivers/DriverScanPage'), 'DriverScanPage'),
   },
   {
-    id: 'programs', mode: 'drivers', label: 'Program updates', group: 'booster', icon: PackageCheck,
+    id: 'programs', mode: 'drivers', label: 'Program updates', group: 'drivers', icon: PackageCheck,
     lead: 'Program updates.', sub: 'Your programs and device software.',
     keywords: 'software update winget outdated apps programs mouse keyboard controller logitech razer redragon atk mchose gamesir firmware',
     page: named(() => import('../drivers/ProgramsPage'), 'ProgramsPage'),
   },
   {
-    id: 'driverComponents', mode: 'drivers', label: 'Game components', group: 'booster', icon: Gamepad2,
+    id: 'driverComponents', mode: 'drivers', label: 'Game components', group: 'drivers', icon: Gamepad2,
     lead: 'Game components.', sub: 'DirectX, Visual C++, .NET, XNA and more.',
     keywords: 'directx vcredist visual c++ redistributable dotnet xna openal physx vulkan game dll',
     page: named(() => import('../drivers/GameComponentsPage'), 'GameComponentsPage'),
@@ -326,10 +336,22 @@ export const ROUTES: RouteDef[] = [
   },
 ];
 
-const BY_ID = new Map(ROUTES.map((route) => [route.id, route]));
+/** Whether this edition has the page. */
+export const isHere = (id: ViewId): boolean => !STORE || !NOT_IN_THE_STORE.includes(id);
+
+export const ROUTES = EVERY_ROUTE.filter((route) => isHere(route.id));
+
+const BY_ID = new Map(EVERY_ROUTE.map((route) => [route.id, route]));
 
 export function routeFor(id: ViewId): RouteDef {
   const route = BY_ID.get(id);
   if (!route) throw new Error(`Unknown view: ${id}`);
   return route;
+}
+
+/** Where a page is, by the sidebar people know it from: "Widgets / Bar". */
+export function placeName(id: ViewId): string {
+  const route = routeFor(id);
+  const section = { drivers: 'Driver Updater', widgets: 'Widgets', utility: GROUP_LABEL[route.group], shared: 'App' }[route.mode];
+  return `${section} / ${route.label}`;
 }

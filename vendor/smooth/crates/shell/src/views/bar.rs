@@ -7,7 +7,7 @@ use smooth_compose::Align;
 use smooth_platform::tray::Pace;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island, NoteSize};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Gauge, Island, NoteSize};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -65,7 +65,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast => 62.0 + st.said_more,
         _ => PILL_H,
     }
 }
@@ -90,20 +90,38 @@ pub fn draw(ui: &mut Ui, i: Island) {
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
+/// Utility: how full a column of the task manager island is.
+fn gauge_of(st: &State, g: Gauge) -> f32 {
+    let s = &st.stats;
+    match g {
+        Gauge::Cpu => s.cpu,
+        Gauge::Memory => s.mem_used as f32 / s.mem_total.max(1) as f32,
+        Gauge::Disk => s.disks.iter().map(|d| d.busy).fold(0.0, f32::max),
+        Gauge::Gpu => s.gpus.first().map_or(0.0, |g| g.load),
+    }
+}
+pub fn gauge_name(g: Gauge) -> &'static str {
+    match g {
+        Gauge::Cpu => tr("Processor"),
+        Gauge::Memory => tr("Memory"),
+        Gauge::Disk => tr("Disk"),
+        Gauge::Gpu => tr("Graphics"),
+    }
+}
 /// What an island says, in words.
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => s.gpus.first().map_or(String::new(), |g| format!("{} {}", g.name, percent(g.load)).trim().into()),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::TaskManager => {
-            let m = s.mem_used as f32 / s.mem_total.max(1) as f32;
-            let disk = s.disks.iter().map(|d| d.busy).fold(0.0, f32::max);
-            format!("{} {}, {} {}, {} {}", tr("Processor"), percent(s.cpu), tr("Memory"), percent(m), tr("Disk"), percent(disk))
+            let all: Vec<_> = st.cfg.bar.gauges.iter().map(|g| format!("{} {}", gauge_name(*g), percent(gauge_of(st, *g)))).collect();
+            all.join(", ")
         }
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
@@ -121,6 +139,25 @@ fn detail(st: &State, i: Island) -> String {
     }
 }
 
+/// Utility: how wide the words of a notification get in the pill.
+const SAID: f32 = 330.0;
+/// Utility: how many lines of a long one are shown.
+const SAID_LINES: f32 = 6.0;
+/// Utility: how high a text is in `w`, up to that many lines, and one line of it.
+fn lines_of(sh: &Shared, text: &str, w: f32, most: f32) -> (f32, f32) {
+    let one = sh.measure("Ag", 12.5, 400, Some(200.0)).1;
+    (sh.measure(text.trim(), 12.5, 400, Some(w)).1.min(one * most), one)
+}
+/// Utility: how much higher the pill gets, so that all of this can be read.
+pub fn said_more(st: &State, sh: &Shared) -> f32 {
+    let Some(t) = st.toast.as_ref().filter(|t| st.cfg.alerts.full && !t.note.body.trim().is_empty()) else { return 0.0 };
+    let (all, one) = lines_of(sh, &t.note.body, SAID, SAID_LINES);
+    if all > one * 1.5 {
+        (all - one).ceil() + 2.0
+    } else {
+        0.0
+    }
+}
 fn leads_to(t: &Toast) -> Act {
     match &t.to {
         To::Sender => Act::NoteOpen(t.note.id),
@@ -138,7 +175,7 @@ pub fn note_size(st: &State, sh: &Shared) -> (f32, f32) {
 }
 /// How large it is while it only shows who has something to say.
 const NOTE_SMALL: f32 = 56.0;
-fn note_said(st: &State, sh: &Shared) -> (f32, f32) {
+fn note_plain(st: &State, sh: &Shared) -> (f32, f32) {
     let text = st.toast.as_ref().map_or(0.0, |t| sh.measure(&t.note.title, 14.0, 600, None).0.max(sh.measure(&t.note.body.replace('\n', " "), 12.5, 400, None).0));
     match st.cfg.alerts.island_size {
         NoteSize::Auto => ((text + 128.0 + if st.line.len() > 0 { 34.0 } else { 0.0 }).clamp(270.0, 460.0).ceil(), 66.0),
@@ -147,16 +184,52 @@ fn note_said(st: &State, sh: &Shared) -> (f32, f32) {
         NoteSize::Large => (460.0, 88.0),
     }
 }
+/// Utility: the words get as many lines as they need. Whatever size was chosen, it only ever gets larger.
+fn note_said(st: &State, sh: &Shared) -> (f32, f32) {
+    let (w, h) = note_plain(st, sh);
+    if !st.cfg.alerts.full {
+        return (w, h);
+    }
+    let w = w.max(NOTE_FULL.min(w + 90.0));
+    let text = w - NOTE_BESIDE - if st.line.len() > 0 { 34.0 } else { 0.0 } - (h - 66.0).max(0.0);
+    let need = note_lines(st, sh, text);
+    if need > note_room(st) + 1.0 {
+        (w, (need + 20.0 + 22.0).max(h).ceil())
+    } else {
+        note_plain(st, sh)
+    }
+}
+/// How wide one gets that has much to say, and what is beside its words.
+const NOTE_FULL: f32 = 460.0;
+const NOTE_BESIDE: f32 = 18.0 + 48.0 + 12.0 + 32.0 + 4.0;
+/// The height of its words, and what there is for them otherwise.
+fn note_lines(st: &State, sh: &Shared, w: f32) -> f32 {
+    st.toast.as_ref().map_or(0.0, |t| if t.note.body.trim().is_empty() { 0.0 } else { lines_of(sh, &t.note.body, w, 8.0).0 })
+}
+fn note_room(st: &State) -> f32 {
+    if st.cfg.alerts.island_size == NoteSize::Large {
+        34.0
+    } else {
+        17.0
+    }
+}
 pub fn note(ui: &mut Ui) {
     let (st, c, a) = (ui.st, ui.c, ui.p.area());
     let Some(t) = &st.toast else { return };
     let n = &t.note;
-    let s = ui.spot(a, &format!("{}: {}. {}", n.app, n.title, n.body), a.h / 2.0, leads_to(t));
+    let s = ui.spot(a, &format!("{}: {}. {}", n.app, n.title, n.body), (a.h / 2.0).min(33.0), leads_to(t));
     s.alt = Act::NoteDismiss(n.id);
     let small = st.note_step != Step::Said;
     let mut a = if small { a } else { a.inset(9.0, 0.0) };
-    let d = if small { a.h } else { a.h - 18.0 };
-    let face = if small { a } else { a.cut_left(d).center(d, d) };
+    // Utility: with many lines the picture stays as large as it is, at the top.
+    let tall = !small && a.h > 92.0;
+    let d = if small { a.h } else if tall { 48.0 } else { a.h - 18.0 };
+    let face = if small {
+        a
+    } else {
+        let side = a.cut_left(d);
+        if tall { rect(side.x, side.y + 12.0, d, d) } else { side.center(d, d) }
+    };
     // The same size all the way, so that only the island changes.
     let pic = face.center(NOTE_SMALL * 0.55, NOTE_SMALL * 0.55);
     if !small {
@@ -187,11 +260,14 @@ pub fn note(ui: &mut Ui) {
     }
     let large = st.cfg.alerts.island_size == NoteSize::Large;
     let (title, body) = (if n.title.is_empty() { &n.app } else { &n.title }, if n.body.is_empty() { &n.app } else { &n.body });
-    let lines = if large { 34.0 } else { 17.0 };
+    let plain = if large { 34.0 } else { 17.0 };
+    let need = if st.cfg.alerts.full { note_lines(st, ui.p.shared(), a.w) } else { 0.0 };
+    let more = need > plain + 1.0 && a.h >= need + 20.0;
+    let lines = if more { need } else { plain };
     let mut q = a.center(a.w, 20.0 + lines);
     ui.text(title, q.cut_top(20.0), 14.0, 600, c.text);
-    if large {
-        ui.para(body, q, 12.5, c.dim);
+    if large || more {
+        ui.para(body.trim(), q, 12.5, c.dim);
     } else {
         ui.text(&body.replace('\n', " · "), q, 12.5, 400, c.dim);
     }
@@ -240,17 +316,18 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
-                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
+                _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(st.home()), |a| Act::App(a.id.clone()))),
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(st.home())),
             // The appointment it names is in the calendar.
             Pill::Next(..) => (tr("Calendar").to_string(), Act::Toggle(st.day())),
-            _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
+            _ => (tr("Home").to_string(), Act::Toggle(st.home())),
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::TaskManager => w("Task Manager"),
@@ -273,6 +350,23 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
+}
+
+/// Utility: the last `n` readings, with nothing before the first one.
+pub fn lately(past: Option<&std::collections::VecDeque<f32>>, n: usize) -> Vec<f32> {
+    let there = past.map_or(0, |p| p.len().min(n));
+    let last = past.into_iter().flat_map(|p| p.iter().skip(p.len() - there).copied());
+    std::iter::repeat_n(0.0, n - there).chain(last).collect()
+}
+/// Utility: a graphics card with its fan. The typefaces of Windows have no picture of one.
+fn card_sign(ui: &mut Ui, r: Rect, col: Color) {
+    let r = r.center(18.0, 13.0);
+    ui.p.fill(rect(r.x, r.y - 0.5, 1.4, r.h + 1.5), 0.7, col);
+    let body = rect(r.x + 2.6, r.y + 0.6, r.w - 3.2, r.h - 3.4);
+    ui.p.stroke(body, 2.2, 1.3, col);
+    ui.p.ring(body.x + 5.4, body.cy(), 2.3, 1.2, 1.0, col, col);
+    ui.p.fill(rect(body.right() - 4.6, body.y + 3.0, 1.3, body.h - 6.0), 0.6, col);
+    ui.p.fill(rect(body.x + 2.0, body.bottom() + 0.9, 7.0, 1.5), 0.7, col);
 }
 
 pub fn percent(v: f32) -> String {
@@ -514,6 +608,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
+        // Utility: like the processor, with a picture of its own to tell the two apart.
+        Island::Gpu => {
+            let card = st.stats.gpus.first();
+            let v = card.map_or(0.0, |g| g.load);
+            f.add(19.0, |ui, r| card_sign(ui, r, c.dim));
+            f.gap(7.0);
+            f.sized(&percent(v), "88%", 13.0, 600, c.text);
+            f.gap(8.0);
+            f.add(42.0, |ui, r| {
+                let past = card.map(|g| st.graphics.of(g.id));
+                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &lately(past, 24), 1.6, load_color(&c, v), true);
+            });
+        }
         Island::Disk => {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             match st.cfg.bar.disk {
@@ -533,12 +640,10 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
         }
         Island::TaskManager => {
-            // Processor, memory and the busiest disk, as three columns that fill up.
-            let s = &st.stats;
-            let disk = s.disks.iter().map(|d| d.busy).fold(0.0, f32::max);
+            // Processor, memory, the busiest disk and the graphics card, as columns that fill up.
             f.icon(g::TASKS, 15.0, c.dim);
             f.gap(8.0);
-            for (n, v) in [s.cpu, s.mem_used as f32 / s.mem_total.max(1) as f32, disk].into_iter().enumerate() {
+            for (n, v) in st.cfg.bar.gauges.iter().map(|g| gauge_of(st, *g)).enumerate() {
                 f.gap(if n > 0 { 3.0 } else { 0.0 });
                 f.add(6.0, |ui, r| {
                     let r = r.center(6.0, 20.0);
@@ -958,10 +1063,14 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, SAID).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                if st.said_more > 0.0 {
+                    ui.para(n.body.trim(), rect(r.x, 31.0, r.w, 18.0 + st.said_more), 12.5, c.dim);
+                } else {
+                    ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+                }
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {

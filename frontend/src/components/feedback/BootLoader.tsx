@@ -1,4 +1,5 @@
 import { RotateCcw } from 'lucide-react';
+import { SHORT_NAME } from '../../lib/edition';
 
 interface BootLoaderProps {
   /** Set when every boot attempt failed. */
@@ -14,7 +15,7 @@ export function BootLoader({ error, onRetry }: BootLoaderProps) {
       <div className="relative z-10 flex flex-col items-center gap-5">
         <img src="/app-icon.png" alt="" width={72} height={72} className="animate-rise-in" style={{ filter: 'drop-shadow(0 10px 30px rgb(var(--accent-rgb) / 0.4))' }} />
         <div className="text-center">
-          <p className="text-[13px] font-semibold uppercase tracking-[0.18em] text-text">All-in-One Utility</p>
+          <p className="text-[13px] font-semibold uppercase tracking-[0.18em] text-text">{SHORT_NAME}</p>
           <p className="mt-1.5 text-[13px] text-muted">{error ? "Couldn't finish starting." : 'Starting services…'}</p>
         </div>
         {error ? (

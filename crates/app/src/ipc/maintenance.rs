@@ -25,7 +25,7 @@ use crate::audit::AuditService;
 use crate::jobs::{self, JobUndo, Jobs};
 
 /// Previews of one category that can still be carried out.
-const PLANS_KEPT: usize = 6;
+const PLANS_KEPT: usize = 2;
 
 /// Confirmed plans, keyed by plan id, so execute sees exactly what was shown.
 pub struct CleanerState {
@@ -64,8 +64,7 @@ pub async fn clean_plan(app: AppHandle, target: CleanTarget) -> Result<CleanPlan
     );
     let mut plans = state.plans.lock().unwrap();
     plans.insert(plan.plan_id.clone(), plan.clone());
-    // The dashboard measures while the Cleaner shows a preview, and that one
-    // must stay good. A few per category are enough, so they don't pile up.
+    // Each holds the name of every file, so they must not pile up.
     let mut same: Vec<(i64, String)> = plans
         .values()
         .filter(|existing| existing.target == target)
@@ -76,6 +75,26 @@ pub async fn clean_plan(app: AppHandle, target: CleanTarget) -> Result<CleanPlan
         plans.remove(&old);
     }
     Ok(plan)
+}
+
+/// How much each of these would free, one after the other: all at once they
+/// keep an old hard disk busy for minutes. Sends two numbers, not a list.
+#[tauri::command]
+pub async fn clean_measure(
+    targets: Vec<CleanTarget>,
+) -> Result<Vec<core_cleaner::Measure>, String> {
+    jobs::blocking(move || {
+        Ok(targets
+            .into_iter()
+            .map(|target| core_cleaner::measure(&ProcessEnv, target, now_ms()))
+            .collect())
+    })
+    .await
+}
+
+/// The page that showed the previews is gone, so nobody can confirm one.
+pub fn forget_plans(app: &AppHandle) {
+    app.state::<CleanerState>().plans.lock().unwrap().clear();
 }
 
 /// Executes a previously planned clean after the user confirmed it.
@@ -205,8 +224,9 @@ fn human_bytes(value: u64) -> String {
 
 /// Lists quarantined items that can be restored.
 #[tauri::command]
-pub fn quarantine_list(app: AppHandle) -> Vec<QuarantineEntry> {
-    quarantine(&app).list()
+pub async fn quarantine_list(app: AppHandle) -> Result<Vec<QuarantineEntry>, String> {
+    // One small file for each: after a large clean there are thousands.
+    jobs::blocking(move || Ok(quarantine(&app).list())).await
 }
 
 /// Runs something with the quarantine off the UI thread and records it.

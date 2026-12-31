@@ -241,6 +241,15 @@ impl Wave {
     /// Loudness of each bar, 0–1; it is reached in `time`.
     pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
         let c = self.props.Compositor()?;
+        // Utility: many times a second they are only put there. Something that moves all the time makes Windows draw the glass
+        // around it with every picture the screen shows.
+        if time.is_zero() {
+            for (n, v) in BAR.iter().zip(levels) {
+                self.props.StopAnimation(n)?;
+                self.props.InsertScalar(n, v.clamp(0.0, 1.0))?;
+            }
+            return Ok(());
+        }
         for (n, v) in BAR.iter().zip(levels) {
             let a = c.CreateScalarKeyFrameAnimation()?;
             a.InsertKeyFrameWithEasingFunction(1.0, v.clamp(0.0, 1.0), &c.CreateLinearEasingFunction()?)?;
@@ -253,20 +262,34 @@ impl Wave {
 
 /// Utility: how each bar goes up and down when nobody listens to the music: times in seconds, and heights on the way. The
 /// times have nothing in common, so it does not look like something that starts over.
+const DANCE_STEP: Duration = Duration::from_millis(50);
+fn dance_steps(time: f32) -> u32 {
+    (time / DANCE_STEP.as_secs_f32()).round().max(1.0) as u32
+}
+/// How high a bar is at a moment of its way, 0–1, softly from one height to the next and back to the first.
+fn dance_at(high: &[f32; 4], at: f32) -> f32 {
+    let x = at.clamp(0.0, 1.0) * 4.0;
+    let i = (x as usize).min(3);
+    let (a, b, t) = (high[i], high[(i + 1) % 4], x - i as f32);
+    a + (b - a) * t * t * (3.0 - 2.0 * t)
+}
 pub const DANCE: [(f32, [f32; 4]); 5] = [(1.13, [0.35, 0.9, 0.5, 0.75]), (0.89, [0.7, 0.3, 1.0, 0.45]), (1.31, [0.95, 0.5, 0.8, 0.3]), (1.01, [0.4, 0.85, 0.35, 0.95]), (1.21, [0.6, 0.25, 0.7, 0.4])];
 impl Wave {
     /// Utility: go up and down by itself, in the compositor, until it is taken away.
     pub fn dance(&self) -> Result<()> {
         let c = self.props.Compositor()?;
-        let soft = c.CreateCubicBezierEasingFunction(v2(0.45, 0.0), v2(0.55, 1.0))?;
+        // In steps that all of them take at the same moments, 20 a second: smooth enough for something this small, and on a
+        // screen with 144 Hz a seventh of the work.
+        let hold = c.CreateStepEasingFunctionWithStepCount(1)?;
         for (n, (time, high)) in BAR.iter().zip(DANCE) {
             let a = c.CreateScalarKeyFrameAnimation()?;
-            a.InsertKeyFrame(0.0, high[0])?;
-            for (i, h) in high.iter().enumerate().skip(1) {
-                a.InsertKeyFrameWithEasingFunction(i as f32 / 4.0, *h, &soft)?;
+            let steps = dance_steps(time);
+            a.InsertKeyFrame(0.0, dance_at(&high, 0.0))?;
+            for i in 1..=steps {
+                let at = i as f32 / steps as f32;
+                a.InsertKeyFrameWithEasingFunction(at, dance_at(&high, at), &hold)?;
             }
-            a.InsertKeyFrameWithEasingFunction(1.0, high[0], &soft)?;
-            a.SetDuration(span(Duration::from_secs_f32(time)))?;
+            a.SetDuration(span(DANCE_STEP * steps))?;
             a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
             self.props.StartAnimation(n, &a)?;
         }
@@ -313,7 +336,9 @@ impl Marquee {
         a.InsertKeyFrame(rest / (rest + go), 0.0)?;
         a.InsertKeyFrameWithEasingFunction(1.0, -(one * scale).round(), &linear)?;
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
-        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        // Utility: twice, then it rests, looking as it did at first: the text stands there twice. A new title starts over.
+        a.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+        a.SetIterationCount(2)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
         Ok(Marquee { visual, _text: line, _mask: mask })
     }
@@ -407,5 +432,22 @@ impl Lens {
         a.InsertKeyFrame(1.0, k)?;
         a.SetDuration(span(time.max(Duration::from_millis(1))))?;
         self.props.StartAnimation(h!("k"), &a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bars_dance_in_steps_they_take_together() {
+        for (time, high) in DANCE {
+            let n = dance_steps(time);
+            assert!(((n * DANCE_STEP).as_secs_f32() - time).abs() < 0.026);
+            for (at, wanted) in [(0.0, high[0]), (0.25, high[1]), (1.0, high[0])] {
+                assert!((dance_at(&high, at) - wanted).abs() < 1e-5);
+            }
+            assert!((0..=n).all(|i| (0.0..=1.0).contains(&dance_at(&high, i as f32 / n as f32))));
+        }
     }
 }

@@ -522,7 +522,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         let mut at = 0;
         let mut dance = Dance::default();
         while LISTENING.load(Relaxed) == me {
-            std::thread::sleep(Duration::from_millis(33));
+            std::thread::sleep(Duration::from_millis(50));
             if LISTENING.load(Relaxed) != me {
                 break;
             }
@@ -546,7 +546,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
-            if dance.quiet > 0 && dance.quiet % 60 == 0 && take(output_of(&e, app)?.GetId()?) != here {
+            if dance.quiet > 0 && dance.quiet % 40 == 0 && take(output_of(&e, app)?.GetId()?) != here {
                 break;
             }
         }
@@ -574,11 +574,11 @@ impl Default for Dance {
     }
 }
 impl Dance {
-    /// Called about 30 times a second. `None`: still flat, nothing new to show.
+    /// Called about 20 times a second. `None`: still flat, nothing new to show.
     fn step(&mut self, db: [f32; BANDS]) -> Option<[f32; BANDS]> {
         for (t, db) in self.top.iter_mut().zip(db) {
             // It takes some ten seconds to get used to a quieter song.
-            *t = (*t - 0.1).max(db).max(FAINT);
+            *t = (*t - 0.15).max(db).max(FAINT);
         }
         let loudest = self.top.iter().copied().fold(FAINT, f32::max);
         for ((o, db), t) in self.out.iter_mut().zip(db).zip(self.top) {
@@ -586,7 +586,7 @@ impl Dance {
             let top = t * 0.8 + loudest * 0.2;
             let now = ((db - top) / SPAN + 1.0).clamp(0.0, 1.0);
             // Up at once, down gently.
-            *o = if now > *o { *o + (now - *o) * 0.65 } else { *o * 0.7 + now * 0.3 };
+            *o = if now > *o { *o + (now - *o) * 0.8 } else { *o * 0.58 + now * 0.42 };
         }
         if self.out.iter().all(|v| *v < 0.01) {
             self.out = [0.0; BANDS];

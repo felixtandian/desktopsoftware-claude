@@ -38,12 +38,66 @@ pub fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-fn modified_ms(meta: &std::fs::Metadata) -> i64 {
+fn modified_of(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
         .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
+}
+
+/// How much a clean would find: bytes and files.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Measure {
+    pub bytes: u64,
+    pub files: usize,
+}
+
+/// What [`plan`] would find, for a number on the dashboard. It keeps no list,
+/// and takes size and date from the listing of the folder instead of opening
+/// each file. Nothing is ever deleted by what this says.
+pub fn measure(env: &dyn Env, target: CleanTarget, now: i64) -> Measure {
+    let cutoff = now - MIN_AGE.as_millis() as i64;
+    let mut found = Measure::default();
+    for root in paths::roots_for(env, target) {
+        if paths::has_any_reparse_point(&root) {
+            continue;
+        }
+        if let Ok(root) = std::fs::canonicalize(&root) {
+            measure_folder(target, &root, cutoff, &mut found);
+        }
+    }
+    if target == CleanTarget::RecycleBin {
+        found.bytes = recycle_bin_bytes();
+    }
+    found
+}
+
+fn measure_folder(target: CleanTarget, folder: &Path, cutoff_ms: i64, found: &mut Measure) {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if found.files >= MAX_FILES {
+            return;
+        }
+        // Of the entry itself, not of what a link leads to.
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let path = entry.path();
+        if paths::is_marked(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
+            measure_folder(target, &path, cutoff_ms, found);
+        } else if paths::file_allowed(target, &entry.file_name().to_string_lossy())
+            && modified_of(&meta) <= cutoff_ms
+        {
+            found.bytes += meta.len();
+            found.files += 1;
+        }
+    }
 }
 
 /// Walks every allowlisted root of `target` and builds a dry-run plan.
@@ -132,7 +186,7 @@ fn walk(
                         .unwrap_or_default(),
                 ) {
                     continue;
-                } else if modified_ms(&meta) > cutoff_ms {
+                } else if modified_of(&meta) > cutoff_ms {
                     skipped.push(SkippedFile {
                         path: valid.to_string_lossy().to_string(),
                         reason: SkipReason::TooRecent,
@@ -141,7 +195,7 @@ fn walk(
                     files.push(PlannedFile {
                         path: valid.to_string_lossy().to_string(),
                         size_bytes: meta.len(),
-                        modified_ms: modified_ms(&meta),
+                        modified_ms: modified_of(&meta),
                     });
                 }
             }
@@ -340,6 +394,18 @@ mod tests {
 
         let planned: Vec<_> = dry_run.files.iter().map(|f| f.path.as_str()).collect();
         assert!(planned.iter().any(|p| p.ends_with("old.tmp")));
+
+        // The number on the dashboard is the one the plan would give.
+        let sum = |plan: &CleanPlan| Measure {
+            bytes: plan.total_bytes,
+            files: plan.files.len(),
+        };
+        assert!(dry_run.files.len() >= 2);
+        assert_eq!(measure(&env, CleanTarget::UserTemp, now), sum(&dry_run));
+        assert_eq!(
+            measure(&env, CleanTarget::UserTemp, now_ms()),
+            Measure::default()
+        );
 
         // With no future offset, everything is "too recent".
         let fresh = plan(&env, CleanTarget::UserTemp, now_ms());

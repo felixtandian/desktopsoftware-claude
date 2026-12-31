@@ -141,13 +141,108 @@ fn labels() -> &'static LabelsFile {
 fn extras_file() -> &'static ExtrasFile {
     static EXTRAS: OnceLock<ExtrasFile> = OnceLock::new();
     EXTRAS.get_or_init(|| {
-        serde_json::from_str(EXTRAS_JSON).expect("the embedded extras catalog is valid JSON")
+        let file =
+            serde_json::from_str(EXTRAS_JSON).expect("the embedded extras catalog is valid JSON");
+        if on_windows_10() {
+            news_of_windows_10(file)
+        } else {
+            file
+        }
     })
 }
 
 /// The curated presets (Light, Balanced, Aggressive).
 pub fn presets() -> Vec<DebloatPreset> {
-    serde_json::from_str(PRESETS_JSON).expect("the embedded presets are valid JSON")
+    let mut all: Vec<DebloatPreset> =
+        serde_json::from_str(PRESETS_JSON).expect("the embedded presets are valid JSON");
+    if core_model::STORE {
+        presets_for_the_store(&mut all);
+    }
+    if on_windows_10() {
+        without(&mut all, &ONLY_ON_11);
+    }
+    all
+}
+
+/// A selection with something in it that is not there would do nothing at all.
+fn presets_for_the_store(presets: &mut [DebloatPreset]) {
+    without(presets, &NOT_IN_THE_STORE);
+}
+
+fn without(presets: &mut [DebloatPreset], left_out: &[&str]) {
+    for preset in presets {
+        preset
+            .item_ids
+            .retain(|id| !left_out.contains(&id.as_str()));
+    }
+}
+
+/// Parts of Windows 11. On Windows 10 these would turn green and do nothing.
+const ONLY_ON_11: [&str; 14] = [
+    "w11-disablerecall",
+    "w11-disablepaintai",
+    "w11-disablenotepadai",
+    "w11-disableaisvcautostart",
+    "w11-taskbaralignleft",
+    "w11-disablesnaplayouts",
+    "w11-revertcontextmenu",
+    "w11-enableendtask",
+    "w11-hidegallery",
+    "w11-disablestartrecommended",
+    "w11-disablestartwebview2",
+    "w11-startallappscategory",
+    "w11-startallappsgrid",
+    "w11-startallappslist",
+];
+
+/// Unknown counts as Windows 11: then nothing is left out.
+fn on_windows_10() -> bool {
+    static IT_IS: OnceLock<bool> = OnceLock::new();
+    *IT_IS.get_or_init(|| {
+        core_system::os::windows_build()
+            .is_some_and(|build| build < core_system::os::WINDOWS_11_BUILD)
+    })
+}
+
+/// The board with weather and news has another name and another switch there.
+fn news_of_windows_10(mut file: ExtrasFile) -> ExtrasFile {
+    if let Some(item) = file
+        .features
+        .iter_mut()
+        .find(|f| f.id == "x-disablewidgets")
+    {
+        item.name = "Turn off News and interests".to_owned();
+        item.description = "Takes the weather and news off the taskbar for all users, after you sign in again. Microsoft offers this for Pro and higher, not for Home.".to_owned();
+        item.apply = vec![CatalogChange {
+            key: r"HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds".to_owned(),
+            name: "EnableFeeds".to_owned(),
+            value: "dword:0".to_owned(),
+        }];
+    }
+    file
+}
+
+/// Not in the edition for the Microsoft Store, whose rules allow nothing that
+/// weakens the protection of Windows: its encryption and its updates.
+const NOT_IN_THE_STORE: [&str; 5] = [
+    "w11-disablebitlockerautoencryption",
+    "w11-disableupdateasap",
+    "w11-preventupdateautoreboot",
+    "w11-disabledriverupdates",
+    "w11-disabledeliveryoptimization",
+];
+
+/// The catalog as that edition has it: without those, and without what the
+/// others say to Microsoft Defender.
+fn for_the_store(mut file: CatalogFile) -> CatalogFile {
+    file.features
+        .retain(|feature| !NOT_IN_THE_STORE.contains(&feature.id.as_str()));
+    for feature in &mut file.features {
+        feature
+            .apply
+            .retain(|change| !change.key.contains("Windows Defender"));
+    }
+    file
 }
 
 /// Every registry feature: the ported catalog plus this app's extras.
@@ -177,7 +272,13 @@ fn item_for_task(task: &CatalogTask) -> DebloatItem {
 fn catalog_file() -> &'static CatalogFile {
     static CATALOG: OnceLock<CatalogFile> = OnceLock::new();
     CATALOG.get_or_init(|| {
-        serde_json::from_str(CATALOG_JSON).expect("the embedded debloat catalog is valid JSON")
+        let file =
+            serde_json::from_str(CATALOG_JSON).expect("the embedded debloat catalog is valid JSON");
+        if core_model::STORE {
+            for_the_store(file)
+        } else {
+            file
+        }
     })
 }
 
@@ -234,6 +335,15 @@ fn item_for_app(app: &CatalogApp) -> DebloatItem {
         windows11_only: false,
         choice: None,
     }
+}
+
+/// What this Windows has. `applied` stays in any case, so that it can be undone.
+pub fn catalog_here(applied: &[String]) -> Vec<DebloatItem> {
+    let mut items = catalog();
+    if on_windows_10() {
+        items.retain(|item| !ONLY_ON_11.contains(&item.id.as_str()) || applied.contains(&item.id));
+    }
+    items
 }
 
 /// The whole catalog: registry features plus bundled apps.
@@ -484,29 +594,22 @@ pub fn in_effect() -> Vec<String> {
     ids
 }
 
-#[cfg(windows)]
-fn system32_tool(rel: &str) -> std::path::PathBuf {
-    let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    std::path::PathBuf::from(root).join("System32").join(rel)
-}
-
 /// Names of the Appx packages installed for this user, or `None` when they
 /// can't be listed.
 pub fn installed_apps() -> Option<Vec<String>> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let output =
-            std::process::Command::new(system32_tool(r"WindowsPowerShell\v1.0\powershell.exe"))
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "Get-AppxPackage | ForEach-Object { $_.Name }",
-                ])
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-                .output()
-                .ok()?;
+        let output = std::process::Command::new(core_system::os::windows_tool("powershell"))
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-AppxPackage | ForEach-Object { $_.Name }",
+            ])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .output()
+            .ok()?;
         output.status.success().then(|| {
             String::from_utf8_lossy(&output.stdout)
                 .lines()
@@ -762,7 +865,7 @@ mod tasks {
     fn schtasks(args: &[&str]) -> Result<std::process::Output, String> {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::process::Command::new(super::system32_tool("schtasks.exe"))
+        std::process::Command::new(core_system::os::windows_tool("schtasks"))
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
@@ -880,19 +983,11 @@ fn remove_app(package: &str) -> Result<(), DebloatError> {
              $p | Remove-AppxPackage -ErrorAction Stop"
         );
         use std::os::windows::process::CommandExt;
-        let output =
-            std::process::Command::new(system32_tool(r"WindowsPowerShell\v1.0\powershell.exe"))
-                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
-                .args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-Command",
-                    &script,
-                ])
-                .output()
-                .map_err(|error| DebloatError::Appx(error.to_string()))?;
+        let output = std::process::Command::new(core_system::os::windows_tool("powershell"))
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .output()
+            .map_err(|error| DebloatError::Appx(error.to_string()))?;
         if output.status.success() {
             Ok(())
         } else {
@@ -1279,7 +1374,8 @@ mod tests {
         let file = catalog_file();
         for id in labels().features.keys() {
             assert!(
-                file.features.iter().any(|feature| &feature.id == id),
+                file.features.iter().any(|feature| &feature.id == id)
+                    || core_model::STORE && NOT_IN_THE_STORE.contains(&id.as_str()),
                 "stale label {id}"
             );
         }
@@ -1505,6 +1601,73 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_store_edition_leaves_the_protection_of_windows_alone() {
+        let all: CatalogFile = serde_json::from_str(CATALOG_JSON).unwrap();
+        for id in NOT_IN_THE_STORE {
+            assert!(
+                all.features.iter().any(|f| f.id == id),
+                "{id} is no longer there"
+            );
+        }
+        let count = all.features.len();
+        let store = for_the_store(all);
+        assert_eq!(store.features.len(), count - NOT_IN_THE_STORE.len());
+        for feature in &store.features {
+            assert!(!feature.apply.is_empty(), "{} does nothing", feature.id);
+            for change in &feature.apply {
+                let key = change.key.to_lowercase();
+                assert!(
+                    !key.contains("defender") && !key.contains("bitlocker"),
+                    "{key}"
+                );
+            }
+        }
+        let mut kept = presets();
+        presets_for_the_store(&mut kept);
+        for preset in kept {
+            assert!(!preset.item_ids.is_empty());
+            assert!(
+                !preset
+                    .item_ids
+                    .iter()
+                    .any(|id| NOT_IN_THE_STORE.contains(&id.as_str())),
+                "{}",
+                preset.id
+            );
+        }
+    }
+
+    #[test]
+    fn windows_10_gets_its_own_switch_and_nothing_of_11() {
+        let all = catalog();
+        for id in ONLY_ON_11 {
+            assert!(
+                all.iter().any(|item| item.id == id),
+                "{id} is no longer there"
+            );
+        }
+        let mut kept: Vec<DebloatPreset> = serde_json::from_str(PRESETS_JSON).unwrap();
+        without(&mut kept, &ONLY_ON_11);
+        assert!(kept.iter().all(|preset| !preset.item_ids.is_empty()));
+        let news = news_of_windows_10(serde_json::from_str(EXTRAS_JSON).unwrap());
+        let item = news
+            .features
+            .iter()
+            .find(|f| f.id == "x-disablewidgets")
+            .unwrap();
+        assert_eq!(
+            (item.apply.len(), item.apply[0].name.as_str()),
+            (1, "EnableFeeds")
+        );
+        // Applied before, it can still be undone.
+        assert!(
+            catalog_here(&["w11-disablerecall".to_owned()])
+                .iter()
+                .any(|item| item.id == "w11-disablerecall")
+        );
     }
 
     #[test]

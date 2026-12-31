@@ -51,14 +51,28 @@ directories.workspace = true
 [target.'cfg(windows)'.dependencies]
 # The versions Tauri uses, for settings of the browser engine it has no API for.
 webview2-com = "0.39"
+windows-numerics = "0.3"
 windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
     "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_System_Memory",
     "Win32_System_SystemInformation",
     "Win32_System_SystemServices",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The test with real windows, on a desktop that is not shown (src/hud/window.rs).
+windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_StationsAndDesktops"] }

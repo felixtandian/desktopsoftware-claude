@@ -59,9 +59,9 @@ mod imp {
         CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
         DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
         GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken,
-        PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_INFORMATION,
-        PROCESS_QUERY_LIMITED_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
-        WaitForSingleObject,
+        PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+        PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+        STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute, WaitForSingleObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
@@ -222,6 +222,13 @@ mod imp {
         let folder = wide(exe.parent().unwrap_or(exe).as_os_str());
         let flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP;
 
+        // Programs of the package see the same settings only as part of it.
+        if core_model::STORE
+            && !from_explorer
+            && let Ok(child) = within_package(&program, &mut line.clone(), flags, &folder)
+        {
+            return Ok(child);
+        }
         if !from_explorer {
             let startup = STARTUPINFOW {
                 cb: size_of::<STARTUPINFOW>() as u32,
@@ -282,6 +289,52 @@ mod imp {
                 DeleteProcThreadAttributeList(list);
             }
             DestroyEnvironmentBlock(environment);
+            result
+        }
+    }
+
+    /// Starts a program of the package so that it belongs to the package too.
+    fn within_package(
+        program: &[u16],
+        line: &mut [u16],
+        flags: u32,
+        folder: &[u16],
+    ) -> Result<Child, String> {
+        /// PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE
+        static STAY: u32 = 4;
+        unsafe {
+            let mut size = 0;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+            let mut buffer = vec![0u64; size.div_ceil(8)];
+            let list = buffer.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err(last_error());
+            }
+            let told = UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY as usize,
+                (&raw const STAY).cast(),
+                size_of::<u32>(),
+                null_mut(),
+                null(),
+            ) != 0;
+            let result = if told {
+                let mut startup = STARTUPINFOEXW::default();
+                startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+                startup.lpAttributeList = list;
+                create(
+                    program,
+                    line,
+                    flags | EXTENDED_STARTUPINFO_PRESENT,
+                    null(),
+                    folder,
+                    &startup.StartupInfo,
+                )
+            } else {
+                Err(last_error())
+            };
+            DeleteProcThreadAttributeList(list);
             result
         }
     }

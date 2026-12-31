@@ -31,17 +31,16 @@
 </p>
 
 > [!WARNING]
-> **Some antivirus programs may flag the download, for example as
-> "UDS:DangerousObject.Multi.Generic" or "Win32.Troj.Unknown.a". We believe this is a
-> false alarm.** For the setup of 1.6.0, [5 of 69 scanners on VirusTotal](https://www.virustotal.com/gui/file/c0347111f9da19acfec722b32cfea4a765487968eba5cf0c90a20601e3263561)
-> did so: Bkav Pro, Kaspersky, Kingsoft, SecureAge and Trapmine. Their names for it are
-> general ones and none of them says what is wrong. The files are not signed with a
-> certificate yet, each version is new to the scanners, and the app does things a
-> scanner looks at twice: it reads hardware details, changes Windows settings and cleans
-> up files. The whole source is in this repository, and every release is built from it by
-> [GitHub Actions](https://github.com/rafatahmed210907/desktopsoftware-claude/actions), not on a private PC.
-> If your scanner flags it, please [tell us which one](https://github.com/rafatahmed210907/desktopsoftware-claude/issues), and don't switch your
-> protection off for it.
+> **Some antivirus programs may flag the download, for example as "Trojan:Win32/Wacatac.B!ml" or
+> "low.ml.score". We believe this is a false alarm.** For the setup of 1.6.1,
+> [4 of 54 scanners on VirusTotal](https://www.virustotal.com/gui/file/1499a469945d1755bf9fb67aa08f5e673182896e4048a3747d5ca73222dc30c8)
+> did so: Bkav, Microsoft, SecureAge and Trapmine. These are guesses of machine learning or general names,
+> and none of them says what is wrong. The files are not signed with a certificate yet, each version is new
+> to the scanners, and the app does things a scanner looks at twice: it reads hardware details, changes Windows
+> settings, listens for shortcuts and cleans up files. The whole source is in this repository, and every release is built
+> from it by [GitHub Actions](https://github.com/rafatahmed210907/desktopsoftware-claude/actions), not on a private PC.
+> What we do about it is in [docs/false-positives.md](docs/false-positives.md). If your scanner flags it, please
+> [tell us which one](https://github.com/rafatahmed210907/desktopsoftware-claude/issues), and don't switch your protection off for it.
 
 > [!IMPORTANT]
 > **Get the app only from this repository's [Releases](https://github.com/rafatahmed210907/desktopsoftware-claude/releases) or from
@@ -49,6 +48,11 @@
 > here.** Installed copies update themselves from Releases. Nobody from this project will
 > ask you to paste a command into PowerShell or the Run box to install or repair it.
 > Every release comes with `SHA256SUMS`, so you can [check your download](#download).
+
+> [!NOTE]
+> **The app needs more memory while its window is open.** Expect about 150 to 250 MB then: the window is drawn by the browser
+> engine of Windows (WebView2), and that needs most of it. Close the window and the app goes to the tray: after 10 to
+> 15 seconds the engine is gone, and the app and its widgets together are below 50 MB.
 
 ## What it does
 
@@ -90,7 +94,7 @@ and a driver updater. It has three sections, switched at the top of the sidebar:
 - **Disk health**: SMART read straight from each drive, with a health
   percentage for SSDs, temperature, power-on hours and bad sectors.
 
-**Driver Booster** keeps hardware working.
+**Driver Updater** keeps hardware working.
 
 - **Scan**: every device in the PC and the driver it uses, checked against Windows
   Update, Microsoft's catalog of signed drivers (Realtek, AMD, Intel, MediaTek and
@@ -108,7 +112,7 @@ and a driver updater. It has three sections, switched at the top of the sidebar:
 
 **Widgets** give the desktop a new look, in place of the taskbar and Start.
 
-- A floating glass bar with apps, date, weather, memory, CPU and disks, and a
+- A floating glass bar with apps, date, weather, memory, CPU, graphics card and disks, and a
   home panel with music, timer, to-do list, notifications and calendar.
 - Start and search, quick settings, a clipboard list, and a window switcher as a grid,
   as Flip 3D or as Cover flow.
@@ -169,12 +173,12 @@ and a driver updater. It has three sections, switched at the top of the sidebar:
     <td><img src="assets/screenshots/display-colours-dark.webp" alt="Display colours with a before and after preview"></td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/driver-scan-light.webp" alt="Driver Booster scan results with the This PC hardware overview"></td>
+    <td width="50%"><img src="assets/screenshots/driver-scan-light.webp" alt="Driver Updater scan results with the This PC hardware overview"></td>
     <td width="50%"><img src="assets/screenshots/cleaner-light.webp" alt="Cleaner with sizes per category"></td>
   </tr>
   <tr>
     <td><img src="assets/screenshots/debloat-dark.webp" alt="Debloat categories with live status: active, failed and removed items"></td>
-    <td><img src="assets/screenshots/driver-tools-dark.webp" alt="Driver Booster fix tools in dark mode"></td>
+    <td><img src="assets/screenshots/driver-tools-dark.webp" alt="Driver Updater fix tools in dark mode"></td>
   </tr>
   <tr>
     <td><img src="assets/screenshots/overlay-dark.webp" alt="Overlay settings with a live preview, layouts, position, style and shortcut"></td>
@@ -210,7 +214,7 @@ or [GitHub Releases](https://github.com/rafatahmed210907/desktopsoftware-claude/
 | Updates | Through the setup wizard | Replaces its own exe |
 | Remove it | Settings > Apps > Installed apps, or `utility-uninstaller.exe` | Run `utility-uninstaller.exe` in its folder |
 
-Requirements: Windows 10 or 11 (64-bit) with the WebView2 runtime, which is
+Requirements: 64-bit Windows 10 or 11 with the WebView2 runtime, which is
 part of Windows 11 and current Windows 10. The installer is about 7 MB.
 
 To check a download, compare its hash with `SHA256SUMS` on the release page:
@@ -235,7 +239,7 @@ System tools should be careful. These rules apply to every feature:
 - Updates are verified with an Ed25519 signature before they run. Unsigned
   builds are never installed automatically.
 - No telemetry leaves the PC. The network is used for the update check and, in
-  Driver Booster, to ask Microsoft, NVIDIA, AMD, Intel and makers of mice and
+  Driver Updater, to ask Microsoft, NVIDIA, AMD, Intel and makers of mice and
   controllers for the newest versions. Which programs you have is compared on the
   PC and never sent. Weather, calendars, GitHub activity and lyrics in the widgets use the
   internet once you switch them on.
@@ -291,7 +295,7 @@ in the repository root. Before sending a change, run the checks in
 | Releases | GitHub Actions builds, signs and publishes the installer and portable zip |
 
 Architecture notes: [docs/architecture.md](docs/architecture.md),
-[docs/driver-booster.md](docs/driver-booster.md) and
+[docs/driver-updater.md](docs/driver-updater.md) and
 [docs/widgets.md](docs/widgets.md).
 
 ## Contributing

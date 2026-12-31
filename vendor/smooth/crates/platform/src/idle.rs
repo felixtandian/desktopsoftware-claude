@@ -34,7 +34,7 @@ pub fn next(after: u32, awake: bool, idle: u32) -> (bool, Duration) {
         return (false, Duration::from_millis((limit - idle + 15) as u64));
     }
     // Somebody who comes back should not have to wait. While the display is off there is nothing to see.
-    (true, Duration::from_millis(if awake { 25 } else { 1000 }))
+    (true, Duration::from_millis(if awake { 60 } else { 1000 }))
 }
 
 /// A thread that looks, for as long as this is kept.

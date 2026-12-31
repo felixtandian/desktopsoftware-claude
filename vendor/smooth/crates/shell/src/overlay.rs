@@ -72,7 +72,9 @@ pub fn section_of(st: &State, w: &What) -> Option<Island> {
         What::Start if st.cfg.bar.start_at != StartAt::Pill => return None,
         w => panel_owner(w)?,
     };
-    st.cfg.bar.group_of(i).map(|_| i)
+    // What is not on the bar has no place there. Its panel belongs to the clock then, which leads to it.
+    let i = if st.cfg.bar.hides(i) { Island::Status } else { i };
+    st.cfg.bar.group_of(i).filter(|_| !st.cfg.bar.hides(i)).map(|_| i)
 }
 
 /// The island that normally expands, even when the panel is set to float.
@@ -123,6 +125,11 @@ pub fn in_the_middle(w: &What) -> bool {
 /// Utility: is it a window of its own there, which stays while others are used?
 pub fn stays(w: &What) -> bool {
     in_the_middle(w) && !matches!(w, What::Folder(_))
+}
+
+/// Utility: does only its own cross close it, or Esc? Whatever else opens meanwhile, it is there again afterwards.
+pub fn remains(w: &What) -> bool {
+    matches!(w, What::Settings(_) | What::Welcome(_))
 }
 
 /// How much of the bar a screen shows.
@@ -265,17 +272,45 @@ pub struct Overlay {
     hide_at: Option<Instant>,
 }
 
-/// Pixels for a unit of the interface.
-/// Utility: what is beside the bar of a screen, for a bar in the colour of the app.
+/// Utility: what is beside the bar of a screen, for a bar in the colour of the app. The motion island has one, too.
 #[derive(Default, Clone, Copy)]
 pub struct Beside {
     pub window: isize,
     pub colour: Option<Color>,
     pub looked: Option<Instant>,
+    /// How many times in a row it was the same colour.
+    pub same: u32,
+}
+impl Beside {
+    /// It is this window now, 0 for none. Is it time to have a look at its colour? `Err`: it has only just come, and Windows
+    /// still moves it into place.
+    pub fn due(&mut self, window: isize, again: impl Fn(u32) -> Duration) -> std::result::Result<bool, ()> {
+        if window == 0 {
+            *self = Beside::default();
+            return Ok(false);
+        }
+        if std::mem::replace(&mut self.window, window) != window {
+            (self.looked, self.same) = (Some(Instant::now()), 0);
+            return Err(());
+        }
+        let wait = if self.colour.is_some() { again(self.same) } else { Duration::from_millis(280) };
+        Ok(self.looked.is_none_or(|t| t.elapsed() >= wait))
+    }
+    /// That is what it looks like. Is it another colour than before?
+    pub fn take(&mut self, c: Color) -> bool {
+        let near = |a: f32, b: f32| (a - b).abs() < 0.03;
+        let same = self.colour.is_some_and(|o| near(o.r, c.r) && near(o.g, c.g) && near(o.b, c.b));
+        self.same = if same { self.same.saturating_add(1) } else { 0 };
+        let new = !same && self.window != 0;
+        if new {
+            self.colour = Some(c);
+        }
+        new
+    }
 }
 /// Utility: the colour of the islands on a strip of that colour. Their text is made for the theme, so on a strip that is
 /// light in a dark theme, or the other way round, they stay as the theme has them.
-fn beside(strip: Color, pal: &smooth_core::color::Palette) -> Color {
+pub fn beside(strip: Color, pal: &smooth_core::color::Palette) -> Color {
     // The glass has its own tint above it.
     let seen = strip.mix(pal.tint.0.alpha(1.0), pal.tint.0.a);
     if pal.text.contrast(seen) >= 5.0 {
@@ -293,6 +328,7 @@ fn room(places: &[(Island, Rect)], i: Island, scale: f32, reach: f32) -> (Option
     (near(&mut others().map(|o| own.x - o.right())), near(&mut others().map(|o| o.x - own.right())))
 }
 
+/// Pixels for a unit of the interface.
 pub fn scale_of(st: &State, m: &Monitor) -> f32 {
     let scale = m.scale * st.cfg.general.size.factor();
     let bar = &st.cfg.bar;
@@ -419,6 +455,8 @@ impl Overlay {
                 self.wall = Some(l);
                 Backdrop::Wallpaper(brush)
             }
+            // Utility: Windows 10 cannot blur what is behind; until the wallpaper has been read there would be a black bar.
+            None if !smooth_platform::util::win11() => Backdrop::Solid,
             None => Backdrop::Live,
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
@@ -1544,6 +1582,21 @@ mod tests {
         assert!(high.y < 0.0);
     }
     #[test]
+    fn the_colour_of_a_window_is_taken_once_it_lies_still() {
+        use smooth_core::color::rgb;
+        let mut b = Beside::default();
+        let now = |_| Duration::ZERO;
+        assert_eq!((b.due(0, now), b.take(rgb(0x202020))), (Ok(false), false), "there is none");
+        assert_eq!(b.due(5, now), Err(()), "it has just come");
+        assert_eq!(b.due(5, now), Ok(false), "and is still moving");
+        b.looked = None;
+        assert_eq!(b.due(5, now), Ok(true));
+        assert!(b.take(rgb(0x202020)) && !b.take(rgb(0x212121)), "nearly the same is the same");
+        assert_eq!((b.same, b.due(5, |same| Duration::from_secs(60 * same as u64))), (1, Ok(true)));
+        assert!(b.take(rgb(0xffffff)));
+        assert_eq!((b.due(0, now), b.colour), (Ok(false), None), "gone, and its colour with it");
+    }
+    #[test]
     fn start_opens_beside_the_bar_unless_it_is_to_grow_out_of_the_pill() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
@@ -1680,6 +1733,74 @@ mod tests {
             o.refresh(&st, motion, &open(Memory), 0).unwrap();
             hidden::rest(Duration::from_millis(900), |now| o.tick(now));
             assert!(o.joined.is_empty() && o.leaving.is_empty() && o.pop.as_ref().unwrap().whole.is_none());
+        });
+    }
+
+    /// A panel that has grown out of the bar stays as high as it is. On a laptop (a user's film, 12/2026) quick settings fell
+    /// back to the height of the bar when the movement was over. Here its height changes once more, sooner or later, as it
+    /// does when the brightness or an icon in the background is heard of.
+    #[test]
+    #[ignore = "makes windows on a desktop that is never shown"]
+    fn a_panel_keeps_its_height() {
+        crate::hidden::there(w!("SmoothHeightTest"), || {
+            use crate::hidden;
+            let gfx = Gfx::new().unwrap();
+            let pal = crate::render::demo(true, None, None).pal;
+            let (w, h, bar, high) = (1400, 760, 44.0, 600.0);
+            let window = win::stage(0, 0, w, h).unwrap();
+            let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>().unwrap().CreateDesktopWindowTarget(smooth_platform::util::hwnd(window), false) }.unwrap();
+            let root = gfx.compositor.CreateContainerVisual().unwrap();
+            target.SetRoot(&root).unwrap();
+            win::visible(window, true);
+            let style = GlassStyle::new(&gfx, Backdrop::Solid, 1.0, 0.0).unwrap();
+            let shape = |n: usize, high: f32| Shape { rect: rect(8.0 + n as f32 * 48.0, h as f32 - 20.0 - high, 40.0, high), radius: 12.0 };
+            // When it changes, in milliseconds, and to what.
+            let mut cases: Vec<(u64, f32)> = vec![(0, high)];
+            for later in [0, 16, 60, 120, 200, 320, 480, 600, 700, 900] {
+                cases.extend([(later, 648.0), (later, high + 0.05)]);
+            }
+            let springs = [Motion::default().panel(), Motion::default().retreat()];
+            let glass: Vec<Glass> = cases.iter().enumerate().map(|(n, _)| {
+                let g = Glass::new(&gfx, (w as f32, h as f32)).unwrap();
+                g.style(&style, &pal).unwrap();
+                g.set_anchor(0.5, 1.0).unwrap();
+                g.move_to(shape(n, bar), None).unwrap();
+                g.show().unwrap();
+                root.Children().unwrap().InsertAtTop(&g.root).unwrap();
+                g
+            }).collect();
+            // How high each of them is to be seen.
+            let seen = || {
+                let (w, _, px) = hidden::shown(window);
+                (0..cases.len()).map(|n| (0..h).filter(|y| { let at = ((y * w + 28 + n as i32 * 48) * 4) as usize; px[at..at + 3].iter().any(|c| *c > 4) }).count() as f32).collect::<Vec<_>>()
+            };
+            hidden::rest(Duration::from_millis(400), |_| None);
+            assert!(seen().iter().all(|s| (s - bar).abs() < 3.0), "at rest: {:?}", seen());
+            glass.iter().enumerate().for_each(|(n, g)| g.move_to(shape(n, high), springs[0]).unwrap());
+            let start = Instant::now();
+            let mut done = vec![false; cases.len()];
+            let mut film = vec![];
+            while start.elapsed() < Duration::from_millis(1900) {
+                for (n, (later, to)) in cases.iter().enumerate() {
+                    if !done[n] && start.elapsed() >= Duration::from_millis(*later) {
+                        done[n] = true;
+                        glass[n].move_to(shape(n, *to), springs[n % 2]).unwrap();
+                    }
+                }
+                hidden::rest(Duration::from_millis(12), |now| { glass.iter().for_each(|g| drop(g.tick(now))); None });
+                film.push(seen());
+            }
+            let end = seen();
+            hidden::rest(Duration::from_millis(500), |_| None);
+            for (n, (case, s)) in cases.iter().zip(seen()).enumerate() {
+                assert!((s - case.1).abs() < 3.0 && (end[n] - case.1).abs() < 3.0, "{case:?} is {s} high");
+            }
+            // They set out from the bar, only ever grow, apart from the little they swing at the end, and never jump.
+            assert!(film[0].iter().all(|s| *s < 300.0), "{:?}", film[0]);
+            for f in film.windows(2) {
+                assert!(f[0].iter().zip(&f[1]).all(|(a, b)| *b > a - 20.0 && *b < 670.0), "{:?} {:?}", f[0], f[1]);
+            }
+            win::destroy(window);
         });
     }
 

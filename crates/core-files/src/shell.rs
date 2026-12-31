@@ -79,6 +79,34 @@ pub fn open_terminal(dir: &Path) -> Result<(), FileError> {
     if !dir.is_dir() {
         return Err(io(dir, "not a folder"));
     }
+    // Outside of the package, or what is typed there would only change its copy.
+    #[cfg(windows)]
+    if core_model::STORE {
+        let folder = dir.display().to_string();
+        // A backslash before the closing quote would make it part of the name.
+        let folder = folder.trim_end_matches('\\');
+        let folder = if folder.ends_with(':') {
+            format!("{folder}\\.")
+        } else {
+            folder.to_owned()
+        };
+        let terminal = std::env::var_os("LOCALAPPDATA")
+            .map(|local| PathBuf::from(local).join(r"Microsoft\WindowsApps\wt.exe"))
+            // A link that only Windows itself can follow.
+            .filter(|path| path.symlink_metadata().is_ok());
+        let (program, arguments) = match terminal {
+            Some(path) => (path.display().to_string(), format!("-d \"{folder}\"")),
+            None => (
+                "powershell.exe".to_owned(),
+                format!(
+                    "-NoExit -Command Set-Location -LiteralPath '{}'",
+                    folder.replace('\'', "''")
+                ),
+            ),
+        };
+        return core_system::package::open_outside(&program, &arguments)
+            .map_err(|error| io(dir, error));
+    }
     // Arguments are passed as separate argv entries, never through a shell
     // string, so a path with quotes can't inject commands.
     if std::process::Command::new("wt.exe")
@@ -116,6 +144,10 @@ pub fn open(path: &Path) -> Result<(), FileError> {
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{PCWSTR, w};
 
+    if core_model::STORE {
+        return core_system::package::open_outside(&path.display().to_string(), "")
+            .map_err(|error| io(path, error));
+    }
     let target = wide(path);
     // SAFETY: both strings are NUL-terminated and outlive the call.
     let result = unsafe {

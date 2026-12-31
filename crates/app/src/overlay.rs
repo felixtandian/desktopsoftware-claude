@@ -5,30 +5,29 @@
 //! and a control panel on the left 30% of the screen, opened with a global
 //! shortcut (Alt+W by default).
 //!
-//! Both are separate windows of the same frontend (`index.html#overlay` and
-//! `index.html#overlay-panel`). They get live numbers from the regular
-//! metrics snapshot event, and settings changes from `overlay://settings`.
-//! A HUD window covers a whole monitor: the main one, or the monitors chosen
-//! for the statistics or the keys, or the one the mouse is on. It is transparent to the mouse, so it
-//! never steals clicks; it shows over windowed and borderless games, not over
-//! exclusive fullscreen.
+//! The statistics are drawn by the app itself, without the browser engine (see
+//! `hud`), on the main monitor, the monitors chosen for them, or the one the
+//! mouse is on. They show over windowed and borderless games, not over exclusive
+//! fullscreen. The control panel is a window of the frontend
+//! (`index.html#overlay-panel`), there only while it is open; it gets settings
+//! changes from `overlay://settings`.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use core_system::displays::Display;
 use serde::{Deserialize, Serialize};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Shortcut, ShortcutState};
 
-use crate::keyboard::screens::{self, Choice, HudScreen};
+use crate::hud;
+use crate::keyboard::screens::{self, Choice};
 #[cfg(windows)]
 use crate::keyboard::watch;
 use crate::keyboard::{KeyboardStore, SCREENS_EVENT};
 
-pub const HUD_LABEL: &str = "overlay";
 pub const PANEL_LABEL: &str = "overlay-panel";
 pub const SETTINGS_EVENT: &str = "overlay://settings";
 /// Asks the control panel to play its closing animation, then close itself.
@@ -221,6 +220,16 @@ impl OverlayStore {
         settings.enabled && settings.metrics.iter().any(|id| id == metric)
     }
 
+    /// Whether the overlay is on and shows anything of the graphics card.
+    pub fn asks_graphics(&self) -> bool {
+        let settings = self.current.lock().unwrap();
+        settings.enabled
+            && settings
+                .metrics
+                .iter()
+                .any(|id| id.starts_with("gpu") || id.starts_with("vram"))
+    }
+
     fn set(&self, settings: OverlaySettings) -> Result<(), String> {
         settings.validate()?;
         crate::store::write(&self.path, &settings).map_err(|error| error.to_string())?;
@@ -256,8 +265,6 @@ fn monitor_bounds(app: &AppHandle) -> Option<(PhysicalPosition<i32>, PhysicalSiz
     Some((*monitor.position(), *monitor.size()))
 }
 
-/// What each open HUD window covers and draws: label, monitor key, content.
-static HUDS: Mutex<Vec<(String, String, HudScreen)>> = Mutex::new(Vec::new());
 /// Tells when monitors change, and follows the mouse while asked to.
 #[cfg(windows)]
 static WATCHER: Mutex<Option<watch::Watcher>> = Mutex::new(None);
@@ -293,22 +300,23 @@ pub fn watch_screens(app: &AppHandle) {
     }
 }
 
-/// Opens, moves and closes the HUD windows: one on each monitor that has the
-/// statistics or the keys (see `keyboard::screens`).
+/// Shows the statistics and the keys on the monitors that have them (see
+/// `keyboard::screens`), as the settings say now.
 pub fn sync_hud(app: &AppHandle) {
     // A command and the watcher of the monitors may both ask.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap();
 
-    let statistics = app
+    let settings = app
         .try_state::<OverlayStore>()
         .map(|store| store.get())
-        .filter(|settings| settings.enabled);
+        .unwrap_or_default();
+    let statistics = Some(&settings).filter(|settings| settings.enabled);
     let keys = app
         .try_state::<KeyboardStore>()
         .map(|store| store.get())
         .filter(|settings| settings.enabled);
-    let statistics = statistics.as_ref().map(|s| Choice {
+    let statistics = statistics.map(|s| Choice {
         monitors: &s.monitors,
         follow: s.follow_mouse,
     });
@@ -327,59 +335,7 @@ pub fn sync_hud(app: &AppHandle) {
     let following = follow && displays.len() > 1;
     let pointer = following.then(pointer_monitor).flatten();
     let wanted = screens::plan(statistics, keys, &displays, pointer);
-
-    let windows = app.webview_windows();
-    let before: Vec<(String, String, HudScreen)> = HUDS.lock().unwrap().clone();
-    let held: Vec<(String, String)> = before
-        .iter()
-        .filter(|(label, ..)| windows.contains_key(label))
-        .map(|(label, key, _)| (label.clone(), key.clone()))
-        .collect();
-    let assigned = screens::assign(&held, &wanted);
-    // A window that will be needed again when the mouse goes back stays,
-    // drawing nothing: showing it again could take the focus from a game.
-    let park = following && !wanted.is_empty();
-    let after: Vec<(String, String, HudScreen)> = assigned
-        .iter()
-        .filter_map(|(label, at)| match at {
-            Some(at) => Some((label.clone(), wanted[*at].key.clone(), wanted[*at].shows)),
-            None => park.then(|| (label.clone(), String::new(), screens::NOTHING)),
-        })
-        .collect();
-    *HUDS.lock().unwrap() = after.clone();
-    if let Some(store) = app.try_state::<KeyboardStore>() {
-        store.set_huds(after.iter().map(|(label, ..)| label.clone()).collect());
-    }
-    for (label, at) in assigned {
-        let existing = windows.get(&label);
-        let Some(screen) = at.map(|at| &wanted[at]) else {
-            if let Some(window) = existing.filter(|_| !park) {
-                let _ = window.close();
-            }
-            continue;
-        };
-        let rect = match screen.rect {
-            Some([x, y, width, height]) => Some((
-                PhysicalPosition::new(x, y),
-                PhysicalSize::new(width.max(0) as u32, height.max(0) as u32),
-            )),
-            None => monitor_bounds(app),
-        };
-        let Some((position, size)) = rect else {
-            continue;
-        };
-        match existing {
-            // Moved without hiding: a click-through window with nothing
-            // behind its picture, so there is nothing to flash.
-            Some(window) => {
-                let _ = window.set_position(position);
-                let _ = window.set_size(size);
-                // Again, for a monitor with another scale.
-                let _ = window.set_position(position);
-            }
-            None => open_hud(app, &label, position, size),
-        }
-    }
+    show(app, &wanted, &displays, settings);
     #[cfg(windows)]
     {
         watch_screens(app);
@@ -390,55 +346,77 @@ pub fn sync_hud(app: &AppHandle) {
         }
     }
     crate::idle::sync(app);
-    // The windows ask again what to draw, and the pages for the monitors.
+    // The pages ask again for the monitors.
     let _ = app.emit(SCREENS_EVENT, ());
 }
 
-/// The key of the monitor a HUD window covers: empty for the main one, and for
-/// one that is parked. `None`: that is no HUD window.
-pub fn monitor_of(label: &str) -> Option<String> {
-    let huds = HUDS.lock().unwrap();
-    let hud = huds.iter().find(|(name, ..)| name == label)?;
-    Some(hud.1.clone())
-}
-
-/// What the HUD window that asks draws, and where on its monitor.
-#[tauri::command]
-pub async fn overlay_screen(window: WebviewWindow) -> Result<HudScreen, String> {
-    let huds = HUDS.lock().unwrap();
-    Ok(huds
-        .iter()
-        .find(|(label, ..)| label == window.label())
-        .map_or(screens::NOTHING, |(.., shows)| *shows))
-}
-
-fn open_hud(
+/// Hands everything that is to be seen to the windows (see `hud`).
+fn show(
     app: &AppHandle,
-    label: &str,
-    position: PhysicalPosition<i32>,
-    size: PhysicalSize<u32>,
+    wanted: &[screens::Screen],
+    displays: &[Display],
+    statistics: OverlaySettings,
 ) {
-    let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html#overlay".into()))
-        .title("Performance overlay")
-        .transparent(true)
-        .decorations(false)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        .visible(false)
-        .build();
-    match built {
-        Ok(window) => {
-            let _ = window.set_position(position);
-            let _ = window.set_size(size);
-            // Clicks go straight through to the game or desktop.
-            let _ = window.set_ignore_cursor_events(true);
-            let _ = window.show();
-        }
-        Err(error) => tracing::warn!(%error, "could not open the overlay"),
-    }
+    let spots: Vec<hud::Spot> = wanted
+        .iter()
+        .filter_map(|screen| {
+            let found = displays.iter().find(|d| d.key == screen.key);
+            let (all, work, scale) = match found {
+                Some(d) => {
+                    let all = [d.x, d.y, d.width, d.height];
+                    let known = d.work[2] > 0 && d.work[3] > 0;
+                    (
+                        all,
+                        if known { d.work } else { all },
+                        f64::from(d.dpi) / 96.0,
+                    )
+                }
+                None => {
+                    let main = app.primary_monitor().ok().flatten()?;
+                    let (at, size) = (main.position(), main.size());
+                    let all = [at.x, at.y, size.width as i32, size.height as i32];
+                    (all, all, main.scale_factor())
+                }
+            };
+            Some(hud::Spot {
+                key: screen.key.clone(),
+                all,
+                work,
+                scale: if scale > 0.0 { scale } else { 1.0 },
+                statistics: screen.statistics,
+                keys: screen.keys,
+            })
+        })
+        .collect();
+    let look = app
+        .try_state::<crate::settings::SettingsStore>()
+        .map(|store| store.get())
+        .map(|s| hud::Look {
+            theme: s.theme,
+            mode: s.mode,
+            motion: s.motion_level,
+        })
+        .unwrap_or_default();
+    let keys = app.try_state::<KeyboardStore>();
+    let (input, voice) = keys.as_ref().map(|store| store.now()).unwrap_or_default();
+    let shows_keys = spots.iter().any(|spot| spot.keys);
+    hud::show(hud::Scene {
+        spots,
+        statistics,
+        keyboard: keys.map(|store| store.get()).unwrap_or_default(),
+        letters: if shows_keys {
+            crate::keyboard::keyboard_labels()
+        } else {
+            Default::default()
+        },
+        look,
+        snapshot: app
+            .try_state::<crate::telemetry::Recent>()
+            .and_then(|recent| recent.last()),
+        input,
+        voice,
+        away: crate::idle::away(),
+    });
 }
 
 /// Opens the control panel on the left 30% of the screen, or closes it.
@@ -470,7 +448,7 @@ pub fn toggle_panel(app: &AppHandle) {
     let Some((position, size)) = under.or_else(|| monitor_bounds(app)) else {
         return;
     };
-    let built = WebviewWindowBuilder::new(
+    let window = WebviewWindowBuilder::new(
         app,
         PANEL_LABEL,
         WebviewUrl::App("index.html#overlay-panel".into()),
@@ -482,9 +460,8 @@ pub fn toggle_panel(app: &AppHandle) {
     .always_on_top(true)
     .skip_taskbar(true)
     .resizable(false)
-    .visible(false)
-    .build();
-    match built {
+    .visible(false);
+    match crate::with_engine(window).build() {
         Ok(window) => {
             let width = (f64::from(size.width) * 0.3).round() as u32;
             let _ = window.set_position(position);

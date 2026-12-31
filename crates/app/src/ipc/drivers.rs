@@ -1,7 +1,7 @@
 // Copyright 2026 Tahsan Ahmed Rafat and contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! IPC commands for Driver Booster.
+//! IPC commands for Driver Updater.
 //!
 //! Scanning is read-only and runs as a job. Everything that changes the
 //! system (installing drivers, restoring backups, rolling back, removing
@@ -28,7 +28,7 @@ use tauri::{AppHandle, Manager, State};
 use crate::audit::AuditService;
 use crate::jobs::{self, Jobs};
 
-/// Driver Booster state: on-disk store, backups folder and the WUA worker.
+/// Driver Updater state: on-disk store, backups folder and the WUA worker.
 pub struct DriverState {
     store: DriverStore,
     backups: PathBuf,
@@ -121,7 +121,7 @@ pub async fn drivers_scan(app: AppHandle) -> Result<ScanReport, String> {
         let _guard = state
             .busy
             .lock()
-            .map_err(|_| "Driver Booster is busy.".to_owned())?;
+            .map_err(|_| "The driver tools are busy with something else.".to_owned())?;
         let job = app.state::<Jobs>().begin(&app, "driverScan", "Driver scan");
         job.progress(Some(5.0), "Reading devices and installed drivers");
         let devices = match inventory::list_devices() {
@@ -234,7 +234,7 @@ fn install_blocking(
     let _guard = state
         .busy
         .lock()
-        .map_err(|_| "Driver Booster is busy.".to_owned())?;
+        .map_err(|_| "The driver tools are busy with something else.".to_owned())?;
     let title = if update_ids.len() == 1 {
         "Update driver".to_owned()
     } else {
@@ -246,9 +246,10 @@ fn install_blocking(
 
     if restore_point {
         job.progress(Some(2.0), "Creating a System Restore point");
-        if let Err(error) =
-            core_system::restore_point::create("Before driver update (All-in-One Utility)")
-        {
+        if let Err(error) = core_system::restore_point::create(&format!(
+            "Before driver update ({})",
+            core_model::APP_NAME
+        )) {
             let error = format!(
                 "Nothing was installed: Windows didn't create the restore point ({error}). Switch it off in the question to go on without one."
             );

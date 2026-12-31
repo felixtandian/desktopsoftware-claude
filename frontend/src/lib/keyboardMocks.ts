@@ -111,10 +111,6 @@ export function mockKeyboard(command: string, args?: Record<string, unknown>): u
       return { down: [], tapped: [], on: [...locked] };
     case 'keyboard_monitors':
       return MONITORS;
-    case 'overlay_idle':
-      return false;
-    case 'overlay_screen':
-      return { stats: true, keys: true, area: { left: 0, top: 0, width: 1, height: 1 } };
     default:
       return settings;
   }

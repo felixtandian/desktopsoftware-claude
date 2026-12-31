@@ -2,15 +2,19 @@ import { SlidersHorizontal } from 'lucide-react';
 import { useEffect } from 'react';
 import { cn } from '../../lib/cn';
 import { useControlLevel } from '../../stores/controlLevel';
+import { useNewOn } from '../../stores/highlights';
 import { useUiStore } from '../../stores/uiStore';
 import { useWidgetsStore } from '../../stores/widgetsStore';
 import type { ViewId } from '../../types/models';
 import { GROUP_LABEL, GROUP_ORDER, ROUTES } from '../app-shell/routes';
 import { StatusDot } from '../ui/Display';
+import { NewCount } from '../ui/NewMark';
 import { Switch } from '../ui/Switch';
 import { WidgetsLogo } from '../widgets/WidgetsLogo';
 import { AGREED } from '../widgets/agreed';
 import { Label, NavItem } from './NavItem';
+
+const HIDDEN = ROUTES.filter((route) => GROUP_ORDER.widgets.slice(1).includes(route.group)).map((route) => route.id);
 
 /**
  * The sidebar of the widgets. Minimal control has its few pages; Advanced
@@ -20,6 +24,8 @@ import { Label, NavItem } from './NavItem';
 export function WidgetNav({ view, expanded, onSelect }: { view: ViewId; expanded: boolean; onSelect: (view: ViewId) => void }) {
   const advanced = useControlLevel((s) => s.level === 'advanced');
   const setLevel = useControlLevel((s) => s.setLevel);
+  // What is new on the pages that Minimal control leaves out.
+  const beyond = useNewOn({ views: HIDDEN });
   const groups = advanced ? GROUP_ORDER.widgets : GROUP_ORDER.widgets.slice(0, 1);
   return (
     <>
@@ -36,8 +42,9 @@ export function WidgetNav({ view, expanded, onSelect }: { view: ViewId; expanded
       {!advanced && expanded && (
         <button
           type="button" onClick={() => setLevel('advanced')}
-          className="mt-3 flex flex-col gap-0.5 rounded-[14px] border border-dashed border-[var(--border-strong)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--hover)]"
+          className={cn('relative mt-3 flex flex-col gap-0.5 rounded-[14px] border border-dashed border-[var(--border-strong)] px-3 py-2.5 text-left transition-colors hover:bg-[var(--hover)]', beyond > 0 && 'is-new')}
         >
+          <NewCount count={beyond} className="absolute right-2 top-2" />
           <span className="flex items-center gap-2 text-[12.5px] font-semibold text-text"><SlidersHorizontal size={14} className="text-accent" aria-hidden /> Want more?</span>
           <span className="text-[11.5px] leading-snug text-muted">Advanced control shows every option of the bar, the look, panels and keys.</span>
         </button>

@@ -8,6 +8,7 @@ import { Button, IconButton } from '../ui/Button';
 import { Badge } from '../ui/Display';
 import { Switch } from '../ui/Switch';
 import { GLASS_APPS, hasGlass, mergePrograms, switchGlass } from './catalog';
+import { SHORT_NAME } from '../../lib/edition';
 
 /** With more apps than this, there is a search. */
 const SEARCH_FROM = 8;
@@ -114,7 +115,7 @@ export function GlassPrograms({ options, disabled }: { options: WidgetOptions; d
   const shown = all.filter(({ file, name }) => `${name} ${file}`.toLowerCase().includes(words));
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-[11.5px] leading-snug text-muted">Every app you have opened while All-in-One Utility was running, also in the tray. Switch off the ones that are to stay as they are.</p>
+      <p className="text-[11.5px] leading-snug text-muted">Every app you have opened while {SHORT_NAME} was running, also in the tray. Switch off the ones that are to stay as they are.</p>
       {failed && <Failed onRetry={load} />}
       <div className="flex items-center gap-2">
         {all.length > SEARCH_FROM && (

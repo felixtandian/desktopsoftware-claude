@@ -244,8 +244,8 @@ pub fn always_start_as_admin_saved() -> bool {
 
 /// The same folder as [`crate::data_dir`], before there is an app to ask.
 pub fn saved_data_dir() -> Option<PathBuf> {
-    match crate::portable_root() {
-        Some(root) => Some(root.join("data")),
+    match crate::own_folder() {
+        Some(folder) => Some(folder),
         None => Some(PathBuf::from(std::env::var_os("APPDATA")?).join(IDENTIFIER)),
     }
 }
@@ -254,8 +254,8 @@ pub fn saved_data_dir() -> Option<PathBuf> {
 const IDENTIFIER: &str = "com.rafatahmed210907.windowsallinoneutility";
 
 fn settings_path(app: &tauri::AppHandle) -> PathBuf {
-    if let Some(root) = crate::portable_root() {
-        return root.join("data").join("settings.json");
+    if let Some(folder) = crate::own_folder() {
+        return folder.join("settings.json");
     }
     app.path()
         .app_config_dir()

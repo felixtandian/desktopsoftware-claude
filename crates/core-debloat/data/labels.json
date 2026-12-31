@@ -321,7 +321,7 @@
     },
     "w11-disabledriverupdates": {
       "name": "Don't install drivers from Windows Update",
-      "description": "Windows Update stops installing or replacing drivers. Driver Booster may find fewer updates."
+      "description": "Windows Update stops installing or replacing drivers. The driver scan here may find fewer updates."
     },
     "w11-disabledeliveryoptimization": {
       "name": "Stop sharing updates with other PCs",
@@ -329,7 +329,7 @@
     },
     "w11-disabledeviceautoappdownload": {
       "name": "Don't install device apps automatically",
-      "description": "Windows stops downloading manufacturer apps when you connect a device."
+      "description": "Windows stops downloading manufacturer apps when you connect a device. Helper programs that come with a driver or from the maker of the PC no longer start, either."
     },
     "w11-hideonedrive": {
       "name": "Hide OneDrive in File Explorer",

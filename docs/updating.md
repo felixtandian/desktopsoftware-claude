@@ -34,6 +34,9 @@
 - `windows-all-in-one-utility-X.Y.Z-portable.zip`: unzip anywhere. The
   `portable.flag` file makes the app keep settings, quarantine, audit log and
   logs in the `data` folder beside the exe.
+- Not part of a release yet, but known to the updater: `…-setup-x86.exe` and `…-x86.zip`, `…-setup-arm64.exe` and
+  `…-arm64.zip` for other processors, built by `scripts/build-arch.ps1`. They must not end in `-setup.exe` or have `portable` in their name: versions up to 1.6.1
+  take the first file that does, whatever it is for.
 - Built by `scripts/package-release.ps1` with NSIS (`scripts/installer.nsi`).
   `makensis` is taken from PATH or from `.tools/nsis-*` (gitignored).
 

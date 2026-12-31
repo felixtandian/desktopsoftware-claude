@@ -7,7 +7,7 @@ one of its programs contacts another computer, and what is sent.
 | When | Who is asked | What is sent |
 |---|---|---|
 | The app starts, or you look for updates (can be switched off) | GitHub (`api.github.com`, `github.com`) | A request for the newest release |
-| You scan or update in Driver Booster | Microsoft, NVIDIA, AMD and Intel, and the makers of mice, keyboards and controllers that are connected | The numbers of the devices a driver is looked for |
+| You scan or update in Driver Updater | Microsoft, NVIDIA, AMD and Intel, and the makers of mice, keyboards and controllers that are connected | The numbers of the devices a driver is looked for |
 | You look for program updates | Microsoft's list for winget (`cdn.winget.microsoft.com`) | A request for the whole list; which programs you have is compared on the PC |
 | Weather in the widgets, once you have chosen a town | Open-Meteo | The name you search for, then the coordinates of the town |
 | Calendars, once you have added an address | The address you entered | A request for that calendar |
@@ -22,6 +22,12 @@ switched off), your notes and the list of apps you used last are files in
 `%APPDATA%\com.rafatahmed210907.windowsallinoneutility` and `%LOCALAPPDATA%\Smooth`, or in
 the `data` folder of the portable version. You can delete them at any time; the uninstaller
 offers it too.
+
+**What the widgets read.** To show notifications they read the ones Windows keeps, and look for login codes
+in them so that you can copy a code with one click. For the progress of a download they read
+the size your browser has noted for it. For the AI limits they read the usage files of
+Claude, Codex and T3 Code, if you use them. All of this stays on the PC, and each has a
+switch under Widgets. Passwords, cookies and the content of pages are never read.
 
 **Keys.** While the shortcuts of the widgets or the keyboard overlay are on, keys are looked
 at to know whether one of them was pressed. Nothing that is typed is kept, logged or sent.

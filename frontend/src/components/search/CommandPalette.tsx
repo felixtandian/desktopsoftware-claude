@@ -5,8 +5,8 @@ import { fuzzyScore } from '../../lib/fuzzy';
 import { spotlight } from '../../lib/spotlight';
 import { useDriverStore } from '../../stores/driverStore';
 import { useUiStore } from '../../stores/uiStore';
-import { GROUP_LABEL, ROUTES, routeFor } from '../app-shell/routes';
-import type { RouteDef } from '../app-shell/routes';
+import { STORE } from '../../lib/edition';
+import { ROUTES, isHere, placeName } from '../app-shell/routes';
 import { PLACES } from './places';
 import type { DiskInfo } from '../../types/metrics';
 import type { DebloatItem, StartupEntry } from '../../types/maintenance';
@@ -29,16 +29,10 @@ const SHOWN = 20;
 /** Letters that only happen to be in the text, far apart, score lower than this. */
 const LEAST_SCORE = 28;
 
-/** Where a page is, by the sidebar people know it from. */
-function placeOf(route: RouteDef): string {
-  const section = { drivers: 'Driver Booster', widgets: 'Widgets', utility: GROUP_LABEL[route.group], shared: 'App' }[route.mode];
-  return `${section} / ${route.label}`;
-}
-
 const PAGES: SearchResult[] = ROUTES.map((route) => ({
   id: `page-${route.id}`,
   title: route.label,
-  trail: placeOf(route),
+  trail: placeName(route.id),
   keywords: `${route.keywords} ${route.sub}`,
   view: route.id,
 }));
@@ -46,7 +40,7 @@ const PAGES: SearchResult[] = ROUTES.map((route) => ({
 const OPTIONS: SearchResult[] = PLACES.map(({ title, view, words }) => ({
   id: `place-${view}-${title}`,
   title,
-  trail: placeOf(routeFor(view)),
+  trail: placeName(view),
   keywords: words ?? '',
   view,
   spot: title,
@@ -79,11 +73,11 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     setQuery('');
     setActive(0);
     inputRef.current?.focus();
-    void invoke<DebloatItem[]>('debloat_list').then(setDebloatItems).catch(() => {});
-    void invoke<StartupEntry[]>('startup_list').then(setStartup).catch(() => {});
+    if (isHere('debloat')) void invoke<DebloatItem[]>('debloat_list').then(setDebloatItems).catch(() => {});
+    if (isHere('startup')) void invoke<StartupEntry[]>('startup_list').then(setStartup).catch(() => {});
     void invoke<DiskInfo[]>('list_disks').then(setDisks).catch(() => {});
     // The last scan, from the disk; nothing is scanned for a search.
-    void loadDrivers();
+    if (isHere('driverScan')) void loadDrivers();
   }, [open, loadDrivers]);
 
   const everything = useMemo<SearchResult[]>(() => {
@@ -93,7 +87,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       results.push({
         id: `driver-${device.deviceId}`,
         title: device.name,
-        trail: 'Driver Booster / Scan',
+        trail: 'Driver Updater / Scan',
         keywords: `driver ${device.manufacturer} ${device.category}`,
         view: 'driverScan',
         spot: device.name,
@@ -196,7 +190,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 onClose();
               }
             }}
-            placeholder="Search pages, drivers, widgets, tweaks, settings…"
+            placeholder={STORE ? 'Search pages, widgets, settings…' : 'Search pages, drivers, widgets, tweaks, settings…'}
             aria-label="Search everything"
             role="combobox"
             aria-expanded

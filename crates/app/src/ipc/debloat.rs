@@ -37,8 +37,14 @@ impl Default for DebloatState {
 }
 
 #[tauri::command]
-pub fn debloat_list() -> Vec<DebloatItem> {
-    catalog()
+pub fn debloat_list(app: AppHandle) -> Vec<DebloatItem> {
+    // What was applied here stays in the list, or it could not be undone.
+    let applied: Vec<String> = DebloatBackups::open(crate::data_dir(&app))
+        .load()
+        .into_iter()
+        .map(|backup| backup.item_id)
+        .collect();
+    core_debloat::catalog_here(&applied)
 }
 
 /// Curated one-click selections.

@@ -247,6 +247,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Gpu => tr("Graphics card"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
@@ -287,11 +288,18 @@ fn rows(l: &mut List, p: Page) {
         Page::Look => {
             l.section(tr("Glass"));
             l.pick(tr("Theme"), "", picks!(cfg.look.theme, look.theme; tr("Dark") => Theme::Dark, tr("Light") => Theme::Light, tr("Like Windows") => Theme::Auto));
+            // Utility: on Windows 10 there is no live blur, so there it is not offered.
+            if !smooth_platform::util::win11() {
+                let solid = cfg.look.glass == Glass::Solid;
+                let choice = |name: &str, on: bool, g: Glass| (name.to_string(), on, Act::Set(Rc::new(move |c: &mut Config| c.look.glass = g)));
+                l.choose(tr("Background"), "", &[choice(tr("Wallpaper"), !solid, Glass::Wallpaper), choice(tr("Solid"), solid, Glass::Solid)]);
+            } else {
             l.pick(
                 tr("Background"),
                 tr("Live blurs what is behind; wallpaper costs less"),
                 picks!(cfg.look.glass, look.glass; tr("Live") => Glass::Live, tr("Wallpaper") => Glass::Wallpaper, tr("Solid") => Glass::Solid),
             );
+            }
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
@@ -391,6 +399,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("Keep the apps in the middle"), tr("The rest of the bar grows to the left and right of them"), cfg.bar.apps_in_middle, |c| c.bar.apps_in_middle ^= true);
+            l.toggle(tr("Islands at the edges"), tr("The apps stay in the middle, the rest moves to the left and right edge"), cfg.bar.at_edges, |c| c.bar.at_edges ^= true);
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             // Utility: each screen by its name. Those without the bar keep the taskbar of Windows.
             if st.connected.len() > 1 {
@@ -460,6 +469,19 @@ fn rows(l: &mut List, p: Page) {
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.put(i) })));
+            }
+            // Utility: the columns of the task manager. A new one goes to the end; the app can put them in any order.
+            if cfg.bar.order.contains(&Island::TaskManager) {
+                for gauge in smooth_core::config::Gauge::ALL.iter().copied() {
+                    let on = cfg.bar.gauges.contains(&gauge);
+                    let name = format!("{}: {}", tr("Task Manager"), super::bar::gauge_name(gauge));
+                    let set = move |c: &mut Config| match on {
+                        true if c.bar.gauges.len() > 1 => c.bar.gauges.retain(|x| *x != gauge),
+                        true => {}
+                        false => c.bar.gauges.push(gauge),
+                    };
+                    l.switch(&name, "", on, Act::Set(Rc::new(set)));
+                }
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -568,6 +590,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Notifications"));
             l.toggle(tr("Do not disturb"), tr("New ones wait quietly in the home panel"), cfg.alerts.do_not_disturb, |c| c.alerts.do_not_disturb ^= true);
             l.toggle(tr("Show in the pill"), "", cfg.alerts.in_pill, |c| c.alerts.in_pill ^= true);
+            l.toggle(tr("Open long ones"), tr("So that you can read all of it, and they stay a little longer"), cfg.alerts.full, |c| c.alerts.full ^= true);
             l.pick(tr("For how long"), "", picks!(cfg.alerts.seconds, alerts.seconds; tr("4 s") => 4, tr("6 s") => 6, tr("10 s") => 10, tr("20 s") => 20));
             l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
             l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
@@ -667,7 +690,8 @@ fn rows(l: &mut List, p: Page) {
                 _ => (Claude::Off, tr("Reads your limits from Claude Code, never your account")),
             };
             let mut ways = vec![(tr("Off"), Claude::Off), (tr("App"), Claude::App), ("Claude Code", Claude::Code)];
-            ways.retain(|w| w.1 != Claude::App || st.found.claude);
+            // Utility: it cannot start a program that is in a package.
+            ways.retain(|w| (w.1 != Claude::App || st.found.claude) && (w.1 != Claude::Code || !smooth_platform::package::STORE));
             l.choose("Claude", sub, &ways.into_iter().map(|(n, c)| (n.to_string(), now == c, Act::Claude(c))).collect::<Vec<_>>());
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
             for (i, s) in cfg.ai.sources.iter().enumerate() {
@@ -760,7 +784,7 @@ fn rows(l: &mut List, p: Page) {
             if crate::update::ON {
                 let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
                 match (&u.stage, u.newer()) {
-                    (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
+                    (Stage::Fetching(_), _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                     (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                     (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                     (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
@@ -769,7 +793,7 @@ fn rows(l: &mut List, p: Page) {
                 }
                 l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
             } else {
-                l.row(&title, tr("Part of Windows All-in-One Utility, which also brings new versions"), 0.0);
+                l.row(&title, &tr("Part of Windows All-in-One Utility, which also brings new versions").replace("Windows All-in-One Utility", crate::update::PART_OF), 0.0);
             }
             l.button("Smooth, fursonek", "github.com/fursonek/smooth", "GitHub", Act::Url("https://github.com/fursonek/smooth".into()));
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));

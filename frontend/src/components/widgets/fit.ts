@@ -8,7 +8,7 @@ export const SIZE = { small: 0.88, normal: 1, large: 1.14, larger: 1.3 } as cons
 
 /** Usual widths of the islands; the same as in the widgets (smooth_core::layout). */
 const WIDTHS: Record<string, number> = {
-  status: 230, pill: 190, apps: 388, memory: 134, cpu: 135, disk: 134, network: 168, github: 192, 'screen-time': 144, ai: 40, wallpaper: 40, 'show-desktop': 40, 'task-manager': 72, batteries: 150, voice: 40, music: 40, search: 40, downloads: 230, steam: 98,
+  status: 230, pill: 190, apps: 388, memory: 134, cpu: 135, gpu: 126, disk: 134, network: 168, github: 192, 'screen-time': 144, ai: 40, wallpaper: 40, 'show-desktop': 40, 'task-manager': 72, batteries: 150, voice: 40, music: 40, search: 40, downloads: 230, steam: 98,
 };
 
 /** What islands take next to each other, with the gap after each. `tray` is the number of pinned tray icons. */

@@ -731,7 +731,7 @@ mod registry {
     }
 
     fn open_explorer(path: &str, select: bool) {
-        let mut command = std::process::Command::new("explorer");
+        let mut command = std::process::Command::new(crate::os::windows_tool("explorer"));
         if select {
             command.arg(format!("/select,{path}"));
         } else {

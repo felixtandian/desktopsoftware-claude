@@ -5,6 +5,12 @@ use std::path::{Path, PathBuf};
 use windows::Win32::UI::Shell::*;
 
 fn store() -> PathBuf {
+    // A package is removed with all of its folders, and nobody is asked first. So they wait where they stay.
+    if crate::package::folder().is_some() {
+        if let Some(home) = std::env::var_os("USERPROFILE") {
+            return PathBuf::from(home).join("Desktop Utility").join("Desktop shortcuts");
+        }
+    }
     crate::util::data_dir().join("desktop-shortcuts")
 }
 fn desktop() -> Option<PathBuf> {

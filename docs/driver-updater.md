@@ -1,6 +1,6 @@
-# Driver Booster: architecture
+# Driver Updater: architecture
 
-Driver Booster is the second mode of the app, next to Utility. It finds
+Driver Updater is the second mode of the app, next to Utility. It finds
 outdated, missing and broken drivers, installs updates, keeps game
 runtimes current and repairs common hardware problems. It follows the
 same rules as the rest of the app: nothing is changed without a preview,
@@ -72,7 +72,7 @@ share, Redragon among them, are not assigned to any of them.
 ## Layers
 
 ```
-frontend/src/components/drivers/*        React pages (Driver Booster mode)
+frontend/src/components/drivers/*        React pages (Driver Updater mode)
         │ invoke / job://progress
 crates/app/src/ipc/drivers.rs            Tauri commands, jobs, audit, state
         │
@@ -175,10 +175,10 @@ Every tool previews what it will do and asks for confirmation.
 ## UI
 
 The sidebar has a mode switch at the top: **Utility** and **Driver
-Booster**. Switching cross-fades the sidebar's navigation and opens the
+Updater**. Switching cross-fades the sidebar's navigation and opens the
 mode's home page; each mode remembers its last page.
 
-Driver Booster pages:
+Driver Updater pages:
 
 - **Scan**: a large ring with Scan / Stop, live stage text and progress,
   then the results: summary counters, category filter, and grouped lists

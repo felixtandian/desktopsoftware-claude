@@ -1,12 +1,13 @@
 import { ArrowRight, PartyPopper } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CHANGELOG } from '../../data/changelog';
+import { SEEN_VERSION as SEEN_KEY } from '../../stores/highlights';
 import { useUiStore } from '../../stores/uiStore';
+import { goToChange } from '../../lib/goToChange';
 import { ReleaseSections } from '../changelog/ChangelogPage';
 import { Button } from '../ui/Button';
 import { Dialog } from '../ui/Dialog';
 
-const SEEN_KEY = 'aio-last-seen-version';
 
 /** After an update, shows that version's changelog once. */
 export function WhatsNew({ version }: { version: string }) {
@@ -52,7 +53,13 @@ export function WhatsNew({ version }: { version: string }) {
       }
     >
       <div className="max-h-[50vh] overflow-y-auto pb-1">
-        <ReleaseSections release={release} />
+        <ReleaseSections
+          release={release}
+          onGo={(place) => {
+            setOpen(false);
+            goToChange(place);
+          }}
+        />
       </div>
     </Dialog>
   );

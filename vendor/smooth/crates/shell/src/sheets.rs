@@ -380,13 +380,13 @@ unsafe extern "system" fn used(_: HWINEVENTHOOK, _: u32, h: HWND, obj: i32, chil
     });
 }
 
-/// Look at all windows. `None`: no glass. `true` while there is any, or may be soon.
+/// Look at all windows. `None` as look: no glass. Returns when to do it again, while there is any or may be soon.
 /// `walls`: the wallpaper of each screen, to be used instead of what is behind the windows; empty for that. It is only
 /// looked at with `restyle`.
-pub fn sync(gfx: &Rc<Gfx>, look: Option<Look>, walls: impl FnOnce() -> Vec<Wall>, restyle: bool) -> bool {
+pub fn sync(gfx: &Rc<Gfx>, look: Option<Look>, walls: impl FnOnce() -> Vec<Wall>, restyle: bool) -> Option<Duration> {
     let Some(look) = look else {
         clear();
-        return false;
+        return None;
     };
     SHEETS.with_borrow_mut(|s| {
         let s = s.get_or_insert_with(|| Sheets {
@@ -404,7 +404,14 @@ pub fn sync(gfx: &Rc<Gfx>, look: Option<Look>, walls: impl FnOnce() -> Vec<Wall>
         let first = s.all.is_empty() && s.walls.is_empty();
         let restyle = restyle || s.look != look;
         if restyle || first {
-            s.walls = walls();
+            // Pictures that are still right stay: they are made one pixel after the other, and a slider asks for this 40 times a second.
+            let mut new = walls();
+            for w in &mut new {
+                if let Some(i) = s.walls.iter().position(|old| old.same(w)) {
+                    *w = s.walls.swap_remove(i);
+                }
+            }
+            s.walls = new;
         }
         s.look = look.clone();
         let open = look.which.windows();
@@ -426,7 +433,12 @@ pub fn sync(gfx: &Rc<Gfx>, look: Option<Look>, walls: impl FnOnce() -> Vec<Wall>
             x.fit(gfx, &look, &s.walls, restyle);
         }
         s.settle();
-        !s.all.is_empty() || look.which.waits()
+        // When to look again for what nobody told of.
+        if look.which.waits() {
+            Some(Duration::from_millis(1500))
+        } else {
+            (!s.all.is_empty()).then_some(Duration::from_secs(4))
+        }
     })
 }
 /// Take the glass away and leave everything as it was.

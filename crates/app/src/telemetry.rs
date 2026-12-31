@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use core_metrics::{Sampler, unix_ms_now};
+use core_metrics::{Graphics, Sampler, unix_ms_now};
 use core_model::{MetricSample, SystemSnapshot};
 use core_storage::TelemetryStore;
 use tauri::{AppHandle, Emitter, Manager};
@@ -43,6 +43,10 @@ impl Recent {
             samples.pop_front();
         }
         samples.push_back(snapshot);
+    }
+
+    pub fn last(&self) -> Option<SystemSnapshot> {
+        self.0.lock().unwrap().back().cloned()
     }
 }
 
@@ -99,13 +103,29 @@ impl Drop for Telemetry {
 fn sampler_loop(app: AppHandle, tx: Sender<MetricSample>, stop: Arc<AtomicBool>) {
     let mut sampler = Sampler::new();
     let mut watched = true;
+    let battery = core_system::os::has_battery();
     while !stop.load(Ordering::Relaxed) {
         sampler.set_frame_counting(
             app.try_state::<OverlayStore>()
                 .is_some_and(|overlay| overlay.shows("fps")),
         );
-        let snapshot: SystemSnapshot = sampler.sample();
         let now = is_watched(&app);
+        // The second card of a laptop sleeps only while nobody asks it anything.
+        let shown = app
+            .try_state::<OverlayStore>()
+            .is_some_and(|overlay| overlay.asks_graphics());
+        sampler.set_graphics(match (now || shown, battery) {
+            (true, _) => Graphics::All,
+            (false, false) => Graphics::Load,
+            (false, true) => Graphics::Nothing,
+        });
+        // Asking for the temperature costs Windows more than all the rest.
+        sampler.set_watched(
+            now || app
+                .try_state::<OverlayStore>()
+                .is_some_and(|overlay| overlay.shows("cpuTemp")),
+        );
+        let snapshot: SystemSnapshot = sampler.sample();
         if now != watched {
             watched = now;
             let _ = app.emit(WATCHED_EVENT, watched);
@@ -114,6 +134,12 @@ fn sampler_loop(app: AppHandle, tx: Sender<MetricSample>, stop: Arc<AtomicBool>)
         // History is best-effort: a disconnected writer (e.g. DB error) must
         // not stop live metrics, so the send result is intentionally ignored.
         let _ = tx.send(MetricSample::from_snapshot(&snapshot));
+        if app
+            .try_state::<OverlayStore>()
+            .is_some_and(|overlay| overlay.get().enabled)
+        {
+            crate::hud::tell(crate::hud::Message::Snapshot(Box::new(snapshot.clone())));
+        }
         if app.emit(SNAPSHOT_EVENT, &snapshot).is_err() {
             tracing::debug!("no window to receive snapshot");
         }
@@ -143,32 +169,42 @@ fn writer_loop(db_path: PathBuf, rx: Receiver<MetricSample>, stop: Arc<AtomicBoo
             return;
         }
     };
-    // Adding up reads all samples of two days, so not with every one of them.
-    const ADD_UP_EVERY: Duration = Duration::from_secs(60);
+    // Together, once a minute: with one write each second a hard disk never rests.
+    const WRITE_EVERY: Duration = Duration::from_secs(60);
+    // Adding up reads all samples of two days.
+    const ADD_UP_EVERY: Duration = Duration::from_secs(60 * 60);
+    let mut written = Instant::now();
     let mut added_up = Instant::now();
+    let mut waiting: Vec<MetricSample> = Vec::new();
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(sample) => {
-                if let Err(error) = store.record(&sample) {
-                    tracing::warn!(%error, "failed to record sample");
-                }
-            }
+            Ok(sample) => waiting.push(sample),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
+        if written.elapsed() >= WRITE_EVERY {
+            write(&mut store, &mut waiting);
+            written = Instant::now();
+        }
         if added_up.elapsed() >= ADD_UP_EVERY {
-            flush(&mut store);
+            add_up(&mut store);
             added_up = Instant::now();
         }
     }
     // Drain anything queued before shutdown.
-    while let Ok(sample) = rx.try_recv() {
-        let _ = store.record(&sample);
-    }
-    flush(&mut store);
+    waiting.extend(rx.try_iter());
+    write(&mut store, &mut waiting);
+    add_up(&mut store);
 }
 
-fn flush(store: &mut TelemetryStore) {
+fn write(store: &mut TelemetryStore, waiting: &mut Vec<MetricSample>) {
+    if let Err(error) = store.record_all(waiting) {
+        tracing::warn!(%error, "failed to record samples");
+    }
+    waiting.clear();
+}
+
+fn add_up(store: &mut TelemetryStore) {
     if let Err(error) = store.rollup(unix_ms_now()) {
         tracing::warn!(%error, "rollup failed");
     }

@@ -86,6 +86,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// Utility: what the task manager island has a column for.
+    Gauge { Cpu, Memory, Disk, Gpu }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -157,6 +161,8 @@ pub enum Island {
     Steam,
     /// Utility: the cover of what is playing, as a round button. Without music it takes no room.
     Music,
+    /// Utility: how busy the graphics card is.
+    Gpu,
 }
 
 impl Island {
@@ -181,6 +187,7 @@ impl Island {
         Island::Downloads,
         Island::Steam,
         Island::Music,
+        Island::Gpu,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
@@ -324,6 +331,8 @@ pub struct Bar {
     pub start_at: StartAt,
     /// Utility: the apps stay in the middle of the screen, and what is beside them grows outwards.
     pub apps_in_middle: bool,
+    /// Utility: what is beside the apps stands at the edges of the screen, as on the taskbar of Windows.
+    pub at_edges: bool,
     /// Utility: everything gets a little smaller when the islands do not fit, instead of leaving some of them out.
     pub shrink: bool,
     pub shelf: Shelf,
@@ -359,6 +368,10 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
     /// Utility: tray icons come to the bar by themselves.
     pub tray_auto: bool,
+    /// Utility: quick settings show only how many programs run in the background.
+    pub tray_folded: bool,
+    /// Utility: the columns of the task manager island, in this order.
+    pub gauges: Vec<Gauge>,
     /// Utility: except for these, which the user has taken off.
     pub tray_off: Vec<String>,
     /// Utility: what the user calls the devices whose batteries are shown, by `batteries::Device::key`.
@@ -588,6 +601,8 @@ pub struct Alerts {
     pub island_size: NoteSize,
     pub island_on: NoteOn,
     pub island_speed: NoteSpeed,
+    /// Utility: one that does not fit opens up, so that all of it can be read.
+    pub full: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -671,7 +686,9 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
-            glass_apps: GlassApp::ALL.to_vec(),
+            // Utility: programs with a look of their own only when asked for: next to nothing shows through them, and Windows
+            // has to draw every one of them as something see-through.
+            glass_apps: GlassApp::ALL.iter().copied().filter(|a| *a != GlassApp::Others).collect(),
             glass_except: vec![],
             glass_also: vec![],
             glass_spring: false,
@@ -692,7 +709,7 @@ impl Default for Bar {
             show_weather: true,
             show_quick: true,
             show_clock: true,
-            offered: 3,
+            offered: 4,
             combine: false,
             groups: vec![vec![Disk, Memory, Cpu]],
             all_screens: true,
@@ -701,6 +718,7 @@ impl Default for Bar {
             floating_panels: false,
             start_at: StartAt::Apps,
             apps_in_middle: true,
+            at_edges: false,
             shrink: false,
             shelf: Shelf::Maximised,
             shelf_strength: 1.0,
@@ -723,6 +741,8 @@ impl Default for Bar {
             windows_start: false,
             tray_pins: vec![],
             tray_auto: true,
+            tray_folded: false,
+            gauges: vec![Gauge::Cpu, Gauge::Memory, Gauge::Disk],
             tray_off: vec![],
             device_names: BTreeMap::new(),
         }
@@ -757,6 +777,7 @@ impl Default for Alerts {
             island_size: NoteSize::Auto,
             island_on: NoteOn::Active,
             island_speed: NoteSpeed::Smooth,
+            full: true,
         }
     }
 }
@@ -841,6 +862,11 @@ impl Config {
             }
         }
         self.bar.gather();
+        let mut once = std::collections::HashSet::new();
+        self.bar.gauges.retain(|g| once.insert(*g as u8));
+        if self.bar.gauges.is_empty() {
+            self.bar.gauges = Bar::default().gauges;
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.bar.shelf_colour.as_str(), "" | "app") && Color::parse(&self.bar.shelf_colour).is_none() {
@@ -920,6 +946,10 @@ impl Config {
             // Whoever has the music at the top of the screen has none on the bar. Everybody else has it in the pill already.
             if Config::offered(text) < 3 && self.notch.takes(crate::notch::Activity::Music) && !self.bar.order.contains(&Island::Music) {
                 self.bar.put(Island::Music);
+            }
+            // All programs had glass by default until 1.6.1. Whoever wants that switches it on again.
+            if Config::offered(text) < 4 {
+                self.look.glass_apps.retain(|a| *a != GlassApp::Others);
             }
             self.bar.gather();
             self.bar.offered = Bar::default().offered;
@@ -1027,7 +1057,7 @@ mod tests {
         assert_eq!(Config::parse(&text).offer(&text).bar.order, c.bar.order);
         assert_eq!(Config::parse("").offer("").bar.order, Bar::default().order);
         // Whoever has had some of them already gets only what is new since then.
-        let some = text.replace("offered = 3", "offered = 1").replace("\n    \"steam\",", "");
+        let some = text.replace("offered = 4", "offered = 1").replace("\n    \"steam\",", "");
         let order = Config::parse(&some).offer(&some).bar.order;
         assert!(order.contains(&Steam) && !order.contains(&Find) && !order.contains(&Voice), "{order:?}");
         // The button of the music comes by itself only where the island at the top has taken the music from the bar.
@@ -1039,6 +1069,18 @@ mod tests {
         assert!(at == 0 || at == c.bar.order.len() - 1, "it does not part the others: {:?}", c.bar.order);
     }
 
+    /// Utility: until 1.6.1 every program had glass by default, and that was written down for everybody.
+    #[test]
+    fn programs_with_a_look_of_their_own_lose_the_glass_once() {
+        assert!(!Look::default().glass_apps.contains(&GlassApp::Others) && Look::default().glass_apps.contains(&GlassApp::Explorer));
+        let old = "[bar]\noffered = 3\n[look]\nglass_apps = [\"explorer\", \"others\"]\nglass_also = [\"code.exe\"]";
+        let mut c = Config::parse(old).offer(old);
+        assert_eq!((c.look.glass_apps.as_slice(), c.look.glass_also.as_slice()), (&[GlassApp::Explorer][..], &["code.exe".to_string()][..]));
+        // Whoever wants it switches it on again, and then it stays.
+        c.look.glass_apps.push(GlassApp::Others);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(Config::parse(&text).offer(&text).look.glass_apps.contains(&GlassApp::Others));
+    }
     #[test]
     fn each_screen_can_be_switched() {
         let here = ["A".to_string(), "B".into()];

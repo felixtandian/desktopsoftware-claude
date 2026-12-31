@@ -83,6 +83,10 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
       mockSettingsState = { ...mockSettingsState, ...patch };
       return { ...mockSettingsState } as T;
     }
+    case 'clean_measure':
+      return ((args?.targets as string[] | undefined) ?? []).map((_, i) => ({ bytes: 1.84e9 / (i + 1), files: 40 })) as T;
+    case 'scan_forget':
+      return null as T;
     case 'clean_plan': {
       const sizes: Record<string, number> = {
         userTemp: 1.84e9, windowsTemp: 6.2e8, prefetch: 4.1e7, recycleBin: 9.6e8, thumbnailCache: 1.5e8,
@@ -159,8 +163,6 @@ async function mockInvoke<T>(command: string, args?: Record<string, unknown>): P
     case 'keyboard_labels':
     case 'keyboard_preview':
     case 'keyboard_state':
-    case 'overlay_screen':
-    case 'overlay_idle':
     case 'keyboard_voice':
     case 'keyboard_monitors':
       return mockKeyboard(command, args) as T;
@@ -529,7 +531,7 @@ function mockDebloat() {
   ];
 }
 
-/** Driver Booster in the browser preview: no hardware, no fake devices. */
+/** Driver Updater in the browser preview: no hardware, no fake devices. */
 function noHardwareInPreview<T>(command: string): T {
   switch (command) {
     case 'drivers_last_scan':

@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-description = "Driver Booster: device inventory, Windows Update driver offers, backup/rollback, game components and hot fixes."
+description = "Driver Updater: device inventory, Windows Update driver offers, backup/rollback, game components and hot fixes."
 
 [dependencies]
+core-model = { path = "../core-model" }
+core-system = { path = "../core-system" }
 serde.workspace = true
 serde_json.workspace = true
 # The versions core-update uses, too.

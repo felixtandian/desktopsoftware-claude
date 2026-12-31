@@ -28,6 +28,8 @@ export interface AppSettings {
 export interface ReadyInfo {
   version: string;
   platform: string;
+  /** Mica is part of Windows 11. */
+  micaAvailable?: boolean;
 }
 
 export type ViewId =

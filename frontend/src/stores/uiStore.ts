@@ -9,7 +9,7 @@ const HISTORY_LIMIT = 50;
 
 interface UiState {
   view: ViewId;
-  /** Which sidebar is showing: Utility, Driver Booster or Widgets. */
+  /** Which sidebar is showing: Utility, Driver Updater or Widgets. */
   mode: AppMode;
   /** Last page visited in each mode, so switching back returns there. */
   lastView: Record<AppMode, ViewId>;

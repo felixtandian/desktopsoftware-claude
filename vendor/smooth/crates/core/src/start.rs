@@ -134,8 +134,9 @@ impl Drag {
                 (Some(id), Tile::App(app)) => pins.move_out(id, app),
                 _ => false,
             },
-            // Whoever lets go at once means the same as one who waits for the preview.
-            Target::Group(i) | Target::Wait(i) => pins.group(&self.tiles[self.from], &self.tiles[i], name),
+            // Utility: only passing by, or let go before the folder was to be seen: nobody asked for one.
+            Target::Wait(_) => false,
+            Target::Group(i) => pins.group(&self.tiles[self.from], &self.tiles[i], name),
             Target::Insert => pins.shift(self.folder, &self.tiles[self.from], self.gap as isize - self.from as isize),
         }
     }
@@ -475,6 +476,9 @@ mod tests {
         let mut d = Drag::new(&p, false, None, &app("c")).unwrap();
         d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
         assert_eq!(d.target, Target::Wait(0));
+        assert!(!d.finish(&mut p, "Folder") && p == pins(), "let go at once, everything stays");
+        let mut d = Drag::new(&p, false, None, &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
         d.arm();
         d.aim(Some(Zone::at(0, 0.52, 0.5)), false);
         assert_eq!(d.target, Target::Group(0));
@@ -525,10 +529,11 @@ mod tests {
         assert!(["", "{}", "<LayoutModificationTemplate/>", r#"{"pinnedList":1}"#].iter().all(|s| exported(s).is_none()));
     }
     #[test]
-    fn letting_go_over_an_app_makes_a_folder_at_once() {
+    fn a_folder_is_made_once_it_was_to_be_seen() {
         let mut p = pins();
         let mut d = Drag::new(&p, false, None, &app("c")).unwrap();
         d.aim(Some(Zone::Over(0)), false);
+        d.arm();
         assert!(d.finish(&mut p, "Tools"));
         assert_eq!((p.tiles(None).unwrap(), &p.folder(1).unwrap().apps[..]), (vec![Tile::Folder(1), app("b")], &["a".to_string(), "c".into()][..]));
     }
@@ -627,6 +632,7 @@ start_pins = ["a", "b", "c"]"#,
         d.aim(Some(Zone::Between(1)), false);
         assert_eq!((d.target, d.gap), (Target::Cancel, 3));
         d.aim(Some(Zone::Over(1)), false);
+        d.arm();
         assert!(d.finish(&mut p, "New folder"));
         kept = p.only_folders();
         let id = kept.folders().next().unwrap().id;

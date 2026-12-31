@@ -248,6 +248,8 @@ A release counts if it is neither a draft nor a preview, its number is higher, a
 SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
+(Utility: this copy has none of it. The app it comes with brings new versions.)
+
 A running program cannot be overwritten, but it can be renamed. So:
 
 1. The download goes next to the program as `smooth.new.exe`, and has to answer `--version` with `Smooth x.y.z`, the version it was announced as.

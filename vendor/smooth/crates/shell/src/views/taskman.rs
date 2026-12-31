@@ -13,7 +13,7 @@ use smooth_platform::services::{Order, Service, Status};
 use smooth_platform::startup::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-pub const SIZE: (f32, f32) = (1000.0, 612.0);
+pub const SIZE: (f32, f32) = (1056.0, 612.0);
 /// How many looks a chart holds: one minute.
 pub const PAST: usize = 60;
 const PAD: f32 = 16.0;
@@ -34,6 +34,11 @@ pub enum Sheet {
     Services,
 }
 impl Sheet {
+    /// Utility: whether this edition has it. What starts with Windows and services need an administrator or the registry, which the
+    /// edition of the Microsoft Store does without.
+    pub fn here(self) -> bool {
+        !smooth_platform::package::STORE || !matches!(self, Sheet::Startup | Sheet::Services)
+    }
     const ALL: [Sheet; 7] = [Sheet::Processes, Sheet::Performance, Sheet::History, Sheet::Startup, Sheet::Users, Sheet::Details, Sheet::Services];
     fn name(self) -> &'static str {
         match self {
@@ -94,6 +99,7 @@ pub enum Col {
     Cpu,
     Memory,
     Disk,
+    Gpu,
     Arch,
     Text,
     Today,
@@ -128,7 +134,6 @@ pub enum Do {
     Efficient(Vec<Which>, bool),
     Priority(Which, u32),
     Affinity(Which, usize),
-    Dump(Which, String),
     Properties(String),
     /// Show another page, with these words in the search.
     Find(Sheet, String),
@@ -168,7 +173,7 @@ impl Tasks {
     }
     /// Numbers start with the largest, words with A.
     pub fn sort_by(&mut self, c: Col) {
-        let down = matches!(c, Col::Cpu | Col::Memory | Col::Disk | Col::Today | Col::Week);
+        let down = matches!(c, Col::Cpu | Col::Memory | Col::Disk | Col::Gpu | Col::Today | Col::Week);
         self.sort = if self.sort.0 == c { (c, !self.sort.1) } else { (c, down) };
     }
     pub fn process(&self, w: Which) -> Option<&Proc> {
@@ -246,7 +251,7 @@ fn number(v: f64, digits: usize) -> String {
 fn clock(mhz: u32) -> String {
     format!("{} GHz", number(mhz as f64 / 1000.0, 2))
 }
-fn heat(st: &State, celsius: f32) -> String {
+pub(super) fn heat(st: &State, celsius: f32) -> String {
     use smooth_core::config::Units;
     match st.cfg.weather.units {
         Units::Celsius => format!("{celsius:.0} °C"),
@@ -471,19 +476,32 @@ struct Column(Col, &'static str, f32, bool);
 fn columns(s: Sheet) -> Vec<Column> {
     let c = |col, name, w, right| Column(col, name, w, right);
     match s {
-        Sheet::Processes => vec![c(Col::Status, tr("Status"), 142.0, false), c(Col::Cpu, tr("Processor"), 86.0, true), c(Col::Memory, tr("Memory"), 98.0, true), c(Col::Disk, tr("Disk"), 92.0, true)],
+        Sheet::Processes => vec![
+            c(Col::Status, tr("Status"), 132.0, false),
+            c(Col::Cpu, tr("Processor"), 86.0, true),
+            c(Col::Memory, tr("Memory"), 98.0, true),
+            c(Col::Disk, tr("Disk"), 92.0, true),
+            c(Col::Gpu, "GPU", 74.0, true),
+        ],
         Sheet::Details => vec![
             c(Col::Pid, "PID", 60.0, true),
             c(Col::Status, tr("Status"), 104.0, false),
             c(Col::User, tr("User"), 96.0, false),
             c(Col::Cpu, tr("Processor"), 74.0, true),
             c(Col::Memory, tr("Memory"), 98.0, true),
+            c(Col::Gpu, "GPU", 62.0, true),
             c(Col::Arch, tr("Type"), 52.0, false),
             c(Col::Text, tr("Description"), 130.0, false),
         ],
         Sheet::History => vec![c(Col::Today, tr("Today"), 130.0, true), c(Col::Week, tr("Last 7 days"), 150.0, true)],
         Sheet::Startup => vec![c(Col::Status, tr("Status"), 90.0, false), c(Col::User, tr("For"), 110.0, false), c(Col::Text, tr("Program"), 300.0, false)],
-        Sheet::Users => vec![c(Col::Status, tr("Status"), 130.0, false), c(Col::Cpu, tr("Processor"), 86.0, true), c(Col::Memory, tr("Memory"), 98.0, true), c(Col::Disk, tr("Disk"), 92.0, true)],
+        Sheet::Users => vec![
+            c(Col::Status, tr("Status"), 130.0, false),
+            c(Col::Cpu, tr("Processor"), 86.0, true),
+            c(Col::Memory, tr("Memory"), 98.0, true),
+            c(Col::Disk, tr("Disk"), 92.0, true),
+            c(Col::Gpu, "GPU", 74.0, true),
+        ],
         Sheet::Services => vec![c(Col::Pid, "PID", 64.0, true), c(Col::Status, tr("Status"), 100.0, false), c(Col::Text, tr("Description"), 290.0, false)],
         Sheet::Performance => vec![],
     }
@@ -492,9 +510,33 @@ fn columns(s: Sheet) -> Vec<Column> {
 fn warm(v: f64, much: f64) -> f32 {
     (v / much).clamp(0.0, 1.0).sqrt() as f32
 }
-fn numbers(cpu: f32, memory: u64, disk: f64) -> [(String, f32); 3] {
-    let quiet = |v: f64, s: String| if v < 1024.0 { "0".into() } else { s };
-    [(share(cpu), warm(cpu as f64, 0.5)), (bytes(memory), warm(memory as f64, 2e9)), (quiet(disk, speed(disk)), warm(disk, 5e7))]
+/// What one process or several of them take together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Takes {
+    cpu: f32,
+    memory: u64,
+    disk: f64,
+    gpu: f32,
+}
+impl Takes {
+    fn and(self, p: &Proc) -> Takes {
+        Takes { cpu: self.cpu + p.cpu, memory: self.memory + p.memory, disk: self.disk + p.disk, gpu: (self.gpu + p.gpu).min(1.0) }
+    }
+    fn of<'a>(all: impl IntoIterator<Item = &'a Proc>) -> Takes {
+        all.into_iter().fold(Takes::default(), |t, p| t.and(p))
+    }
+    /// Processor, memory, disk and graphics card, each with how warm the ground behind it is.
+    fn cells(self) -> [(String, f32); 4] {
+        let quiet = |v: f64, s: String| if v < 1024.0 { "0".into() } else { s };
+        // Most programs never touch the graphics card.
+        let gpu = if self.gpu > 0.0 { share(self.gpu) } else { "0".into() };
+        [
+            (share(self.cpu), warm(self.cpu as f64, 0.5)),
+            (bytes(self.memory), warm(self.memory as f64, 2e9)),
+            (quiet(self.disk, speed(self.disk)), warm(self.disk, 5e7)),
+            (gpu, warm(self.gpu as f64, 0.5)),
+        ]
+    }
 }
 fn matching(find: &str, words: &[&str]) -> bool {
     find.is_empty() || words.iter().any(|w| w.to_lowercase().contains(find))
@@ -528,6 +570,7 @@ fn items(st: &State) -> Vec<Item> {
                     Col::Pid => a.pid.cmp(&b.pid),
                     Col::Cpu => a.cpu.total_cmp(&b.cpu),
                     Col::Memory => a.memory.cmp(&b.memory),
+                    Col::Gpu => a.gpu.total_cmp(&b.gpu),
                     Col::User => a.fixed.user.cmp(&b.fixed.user),
                     Col::Arch => a.fixed.arch.cmp(b.fixed.arch),
                     Col::Text => x.to_lowercase().cmp(&y.to_lowercase()),
@@ -538,7 +581,7 @@ fn items(st: &State) -> Vec<Item> {
             });
             all.into_iter()
                 .map(|(p, l)| {
-                    let [cpu, memory, _] = numbers(p.cpu, p.memory, 0.0);
+                    let [cpu, memory, _, gpu] = Takes::of([p]).cells();
                     let status = if p.suspended { tr("Suspended") } else { tr("Running") };
                     let user = if p.fixed.user.is_empty() { "–".into() } else { p.fixed.user.clone() };
                     Item::Row(Row {
@@ -547,7 +590,7 @@ fn items(st: &State) -> Vec<Item> {
                         fold: None,
                         icon: icon(p.exe()),
                         name: p.file.clone(),
-                        cells: vec![(p.pid.to_string(), 0.0), (status.into(), 0.0), (user, 0.0), cpu, memory, (p.fixed.arch.into(), 0.0), (l, 0.0)],
+                        cells: vec![(p.pid.to_string(), 0.0), (status.into(), 0.0), (user, 0.0), cpu, memory, gpu, (p.fixed.arch.into(), 0.0), (l, 0.0)],
                         dim: p.suspended,
                     })
                 })
@@ -622,7 +665,7 @@ fn items(st: &State) -> Vec<Item> {
             .filter(|u| matching(&find, &[&u.name]))
             .map(|u| {
                 let own = st.tm.procs.iter().filter(|p| p.session == u.session);
-                let (cpu, memory, disk) = own.fold((0.0, 0, 0.0), |s, p| (s.0 + p.cpu, s.1 + p.memory, s.2 + p.disk));
+                let takes = Takes::of(own);
                 let status = if u.active { tr("Signed in") } else { tr("Disconnected") };
                 Item::Row(Row {
                     key: Key::User(u.session),
@@ -630,7 +673,7 @@ fn items(st: &State) -> Vec<Item> {
                     fold: None,
                     icon: IconRef::Glyph(g::PERSON),
                     name: u.name.clone(),
-                    cells: [vec![(status.into(), 0.0)], numbers(cpu, memory, disk).to_vec()].concat(),
+                    cells: [vec![(status.into(), 0.0)], takes.cells().to_vec()].concat(),
                     dim: !u.active,
                 })
             })
@@ -680,8 +723,9 @@ fn icon(exe: &str) -> IconRef {
 /// Utility: the app these widgets belong to.
 const APP: &str = "windows-all-in-one-utility.exe";
 /// Utility: the app and its widgets are one thing to whoever uses them, though they are several programs. `us`: our own file, in
-/// small letters. For each of their processes: the key they share, and the one it stands with. The small helpers and the
-/// parts of the browser engine in the app stand with the program that has started them.
+/// small letters. For each of their processes: the key they share, and the one it stands with. The small helpers stand
+/// with the program that has started them, and the parts of the browser engine, which draws the window of the app, with each other.
+/// It is another program with far more memory than ours, and nobody could see that from one number.
 fn ours(all: &[Proc], us: &str) -> HashMap<u32, (String, u32)> {
     let Some(folder) = us.rfind('\\').map(|n| &us[..=n]) else { return HashMap::new() };
     let app = format!("{folder}{APP}");
@@ -702,7 +746,11 @@ fn ours(all: &[Proc], us: &str) -> HashMap<u32, (String, u32)> {
         let more: Vec<(u32, (String, u32))> = all
             .iter()
             .filter(|p| p.file.eq_ignore_ascii_case("msedgewebview2.exe") && !out.contains_key(&p.pid))
-            .filter_map(|p| Some((p.pid, out.get(&p.parent)?.clone())))
+            .filter_map(|p| {
+                let (key, with) = out.get(&p.parent)?;
+                let below = all.iter().any(|a| a.pid == p.parent && a.file.eq_ignore_ascii_case(&p.file));
+                Some((p.pid, (key.clone(), if below { *with } else { p.pid })))
+            })
             .collect();
         if more.is_empty() {
             return out;
@@ -726,20 +774,18 @@ fn programs_of(st: &State, find: &str, us: &str) -> Vec<Item> {
         key: String,
         name: String,
         all: Vec<&'a Proc>,
-        cpu: f32,
-        memory: u64,
-        disk: f64,
+        takes: Takes,
     }
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut sums: Vec<Sum> = vec![];
     for p in &st.tm.procs {
         let key = ours.get(&p.pid).map_or_else(|| program_of(p), |o| o.0.clone());
         let n = *index.entry(key.clone()).or_insert_with(|| {
-            sums.push(Sum { key, name: label(st, p), all: vec![], cpu: 0.0, memory: 0, disk: 0.0 });
+            sums.push(Sum { key, name: label(st, p), all: vec![], takes: Takes::default() });
             sums.len() - 1
         });
         let s = &mut sums[n];
-        (s.cpu, s.memory, s.disk) = (s.cpu + p.cpu, s.memory + p.memory, s.disk + p.disk);
+        s.takes = s.takes.and(p);
         s.all.push(p);
     }
     // Utility: the app gives them its name and its icon.
@@ -751,9 +797,10 @@ fn programs_of(st: &State, find: &str, us: &str) -> Vec<Item> {
     let (col, down) = st.tm.sort;
     sums.sort_by(|a, b| {
         let o = match col {
-            Col::Cpu => a.cpu.total_cmp(&b.cpu),
-            Col::Memory => a.memory.cmp(&b.memory),
-            Col::Disk => a.disk.total_cmp(&b.disk),
+            Col::Cpu => a.takes.cpu.total_cmp(&b.takes.cpu),
+            Col::Memory => a.takes.memory.cmp(&b.takes.memory),
+            Col::Disk => a.takes.disk.total_cmp(&b.takes.disk),
+            Col::Gpu => a.takes.gpu.total_cmp(&b.takes.gpu),
             Col::Status => condition(a.all[0]).cmp(condition(b.all[0])),
             _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
         };
@@ -797,14 +844,13 @@ fn programs_of(st: &State, find: &str, us: &str) -> Vec<Item> {
                 fold: (copies > 1).then_some(open),
                 icon: icon(first.exe()),
                 name: format!("{}{count}", s.name),
-                cells: [vec![(status.into(), 0.0)], numbers(s.cpu, s.memory, s.disk).to_vec()].concat(),
+                cells: [vec![(status.into(), 0.0)], s.takes.cells().to_vec()].concat(),
                 dim: false,
             }));
             if open && copies > 1 {
                 out.extend(shown.into_iter().map(|p| {
                     let with = s.all.iter().filter(|q| q.pid == p.pid || ours.get(&q.pid).is_some_and(|o| o.1 == p.pid));
-                    let (cpu, memory, disk) = with.fold((0.0, 0, 0.0), |n, q| (n.0 + q.cpu, n.1 + q.memory, n.2 + q.disk));
-                    let cells = [vec![(condition(p).to_string(), 0.0)], numbers(cpu, memory, disk).to_vec()].concat();
+                    let cells = [vec![(condition(p).to_string(), 0.0)], Takes::of(with.copied()).cells().to_vec()].concat();
                     Item::Row(Row { key: Key::Process(which(p)), inset: true, fold: None, icon: icon(p.exe()), name: format!("{}  {}", p.file, p.pid), cells, dim: p.suspended })
                 }));
             }
@@ -891,7 +937,7 @@ pub fn draw(ui: &mut Ui) {
     let title = super::settings::island_name(smooth_core::config::Island::TaskManager);
     ui.text(title, nav.cut_top(34.0).inset(10.0, 0.0), 15.0, 600, c.text);
     nav.cut_top(8.0);
-    for s in Sheet::ALL {
+    for s in Sheet::ALL.into_iter().filter(|s| s.here()) {
         let r = nav.cut_top(38.0);
         let r = rect(r.x, r.y, r.w, r.h - 3.0);
         let on = s == st.tm.sheet;
@@ -960,7 +1006,7 @@ pub fn draw(ui: &mut Ui) {
 /// Above the numbers of the programs: what all of them take together.
 fn total(st: &State) -> Vec<String> {
     let disk = st.tm.machine.drives.iter().map(|d| d.busy).fold(0.0, f32::max);
-    vec![String::new(), percent(st.stats.cpu), percent(memory(st)), percent(disk)]
+    vec![String::new(), percent(st.stats.cpu), percent(memory(st)), percent(disk), st.stats.gpus.first().map_or(String::new(), |g| percent(g.load))]
 }
 fn heading(ui: &mut Ui, r: Rect, col: Col, name: &str, right: bool, total: Option<&str>) {
     let c = ui.c;
@@ -1134,7 +1180,24 @@ mod tests {
         st.drafts.insert(Field::Tasks, TextBox::new("20"));
         assert_eq!(shown(&st), ["Background processes (1)", "sync"], "by its number");
     }
-    /// Utility: one entry for the app with its widgets, and in it one line for each of the two, whatever helps them.
+    #[test]
+    fn who_uses_the_graphics_card_comes_first_when_sorted_by_it() {
+        let mut st = example();
+        (st.tm.procs[1].gpu, st.tm.procs[2].gpu) = (0.12, 0.6);
+        let cells = |st: &State, n: usize| -> Vec<(String, String)> { items(st).into_iter().filter_map(|i| if let Item::Row(r) = i { Some((r.name, r.cells[n].0.clone())) } else { None }).collect() };
+        let is = |all: &[(&str, &str)]| all.iter().map(|x| (x.0.to_string(), x.1.to_string())).collect::<Vec<_>>();
+        st.tm.sheet = Sheet::Details;
+        st.tm.sort_by(Col::Gpu);
+        assert_eq!(cells(&st, 5), is(&[("sync.exe", "60%"), ("chat.exe", "12%"), ("Chat.exe", "0"), ("csrss.exe", "0")]));
+        st.tm.sheet = Sheet::Processes;
+        assert_eq!(cells(&st, 4), is(&[("Chat (2)", "12%"), ("sync", "60%"), ("csrss", "0")]), "within its group, with that of all its processes");
+        for s in Sheet::ALL.into_iter().filter(|s| *s != Sheet::Performance) {
+            st.tm.sheet = s;
+            let wide = columns(s).len();
+            assert!(items(&st).iter().all(|i| !matches!(i, Item::Row(r) if r.cells.len() != wide)), "{s:?} has something in each column");
+        }
+    }
+    /// Utility: one entry for the app with its widgets, and in it one line for each of the two and one for the browser engine.
     #[test]
     fn the_app_and_its_widgets_are_one_entry() {
         let us = r"c:\u\utility-widgets.exe";
@@ -1154,16 +1217,17 @@ mod tests {
             let all = programs_of(st, "", us).into_iter();
             all.filter_map(|i| if let Item::Row(r) = i { Some((r.name, r.cells[2].0.clone())) } else { None }).collect()
         };
-        let of = |mb: u64| numbers(0.0, mb << 20, 0.0)[1].0.clone();
+        let of = |mb: u64| Takes { memory: mb << 20, ..Default::default() }.cells()[1].0.clone();
         let has = |st: &State, name: &str| rows(st).into_iter().find(|r| r.0 == name).map(|r| r.1);
         assert_eq!(rows(&st).len(), 3, "{:?}", rows(&st));
-        assert_eq!(has(&st, "windows-all-in-one-utility (2)"), Some(of(143)));
+        assert_eq!(has(&st, "windows-all-in-one-utility (3)"), Some(of(143)));
         assert_eq!(has(&st, "msedgewebview2"), Some(of(7)));
         assert!(has(&st, "sync").is_some());
         st.tm.open.insert(r"c:\u\windows-all-in-one-utility.exe".into());
-        assert_eq!(has(&st, "windows-all-in-one-utility.exe  60"), Some(of(92)), "with its helper and the browser engine");
+        assert_eq!(has(&st, "windows-all-in-one-utility.exe  60"), Some(of(22)), "with its helper");
+        assert_eq!(has(&st, "msedgewebview2.exe  62"), Some(of(70)), "the browser engine of the app, all of it");
         assert_eq!(has(&st, "utility-widgets.exe  50"), Some(of(51)));
-        assert_eq!(rows(&st).len(), 5);
+        assert_eq!(rows(&st).len(), 6);
         // Without the app the widgets stand for themselves, in one line.
         st.tm.procs.retain(|p| p.pid < 60);
         assert_eq!(rows(&st), [("utility-widgets".to_string(), of(51))]);

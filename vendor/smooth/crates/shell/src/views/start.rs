@@ -465,6 +465,7 @@ mod tests {
         let mut all = st.all_tiles();
         let mut d = Drag::new(&all, true, None, &Tile::App(ids[4].clone())).unwrap();
         d.aim(Some(Zone::Over(1)), false);
+        d.arm();
         assert!(d.finish(&mut all, "New folder"));
         st.cfg.bar.all_folders = all.only_folders();
         let folder = st.cfg.bar.all_folders.folders().next().unwrap().clone();

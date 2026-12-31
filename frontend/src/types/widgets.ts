@@ -72,6 +72,8 @@ export interface WidgetOptions {
   barColourStrength: number;
   /** The apps stay in the middle of the screen; the rest grows outwards. */
   appsInMiddle: boolean;
+  /** What is beside the apps stands at the left and right edge of the screen. */
+  atEdges: boolean;
   /** Everything gets a little smaller when the bar is full, instead of leaving something out. */
   shrink: boolean;
   /** The pill, and the three buttons beside each other: weather, quick settings, and date and time. */
@@ -81,6 +83,10 @@ export interface WidgetOptions {
   showClock: boolean;
   /** Tray icons come to the bar by themselves. */
   trayAuto: boolean;
+  /** Quick settings show only how many programs run in the background. */
+  trayFolded: boolean;
+  /** The bars of the task manager widget, in their order: `cpu`, `memory`, `disk`, `gpu`. */
+  gauges: string[];
   allScreens: boolean;
   /** Of all screens, those without the bar, by `WidgetScreen.key`. They keep the Windows taskbar. */
   screensOff: string[];
@@ -145,6 +151,8 @@ export interface WidgetOptions {
   allApps: boolean;
   doNotDisturb: boolean;
   alertsInPill: boolean;
+  /** Long notifications open, so that all of the text can be read. */
+  alertsFull: boolean;
   alertSeconds: number;
   loginCodes: boolean;
   screenshots: boolean;

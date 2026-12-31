@@ -3,7 +3,9 @@ import type { ReactNode } from 'react';
 import { WIDGET_DEFAULTS } from '../../lib/widgetDefaults';
 import { useWidgetsStore } from '../../stores/widgetsStore';
 import type { WidgetOptions } from '../../types/widgets';
+import { HIGHLIGHTS } from '../../data/highlights';
 import { Button, IconButton } from '../ui/Button';
+import { NewSpot } from '../ui/NewMark';
 import { SegmentedControl } from '../ui/SegmentedControl';
 import { Switch } from '../ui/Switch';
 import { AccentPicker } from './AccentPicker';
@@ -12,6 +14,7 @@ import { BarColourPicker } from './BarColourPicker';
 import { cleanCalendar, cleanGithub, cleanPath } from './catalog';
 import { Language, ListControl, SearchBrowser, TextControl, TownControl } from './controls';
 import { DownloadSources } from './DownloadSources';
+import { Gauges } from './Gauges';
 import { DeskEditor } from './DeskEditor';
 import { GlassNamed, GlassOfWindowsApps, GlassPrograms } from './GlassWindows';
 import { Combined } from './Combined';
@@ -56,6 +59,7 @@ function Own({ id, options, disabled }: { id: OwnControl; options: WidgetOptions
     case 'lockScreenPlace': return <LockScreenPlace />;
     case 'islands': return <Islands options={options} />;
     case 'groups': return <Combined options={options} />;
+    case 'gauges': return <Gauges options={options} />;
     case 'downloadSources': return <DownloadSources options={options} />;
     case 'desk': return <DeskEditor options={options} />;
     case 'glassNamed': return <GlassNamed options={options} disabled={disabled} />;
@@ -125,6 +129,7 @@ export function SettingRow({ setting, options, blocked = false }: { setting: Set
   );
   if (bare) return body;
   return (
+    <NewSpot id={HIGHLIGHTS.find((item) => setting.keys.some((key) => key === item.id))?.id}>
     <div className="py-3">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-[180px] flex-1">
@@ -139,5 +144,6 @@ export function SettingRow({ setting, options, blocked = false }: { setting: Set
       </div>
       {wide && <div className="mt-2.5">{body}</div>}
     </div>
+    </NewSpot>
   );
 }

@@ -3,7 +3,7 @@ use crate::acts::At;
 use crate::app::{App, Tick};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
-use crate::surface::{DragIcon, Place, Poke};
+use crate::surface::{DragIcon, Place, Poke, STEP};
 use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
@@ -53,7 +53,15 @@ pub enum Grab {
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 /// How long an app rests on another one before the folder of the two shows.
-const GROUP_DELAY: u64 = 220;
+const GROUP_DELAY: u64 = 500;
+/// Utility: what something from another program is dragged over.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Over {
+    App(String),
+    Window(isize),
+}
+/// Utility: how long something is held over an app on the bar until its window comes, as on the taskbar of Windows.
+const DRAG_REST: u64 = 500;
 const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
@@ -187,7 +195,7 @@ impl App {
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
-                        self.close(false);
+                        self.turn_away();
                         self.point(n, None);
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
@@ -371,7 +379,7 @@ impl App {
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
             if self.soft {
-                self.close(false);
+                self.turn_away();
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r });
             self.dirty |= topic::VIEW;
@@ -1279,7 +1287,7 @@ impl App {
             VK_P => "DisplaySwitch.exe",
             VK_E => "explorer.exe",
             VK_R => {
-                self.close(false);
+                self.turn_away();
                 return util::thread("run", || {
                     taskbar::run_dialog();
                 });
@@ -1287,7 +1295,7 @@ impl App {
             VK_D | VK_M => return self.show_desktop(),
             _ => return,
         };
-        self.close(false);
+        self.turn_away();
         util::thread("open", move || {
             util::run(program, "", false);
         });
@@ -1412,7 +1420,9 @@ impl App {
                 self.last = (sx, sy);
                 self.at_the_edge(n);
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let hit = self.screens[n].hit(&self.st, x, y);
+                self.dragged_over(n, hit);
+                let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _))) && !crate::take::OURS.load(std::sync::atomic::Ordering::Relaxed);
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -1421,11 +1431,75 @@ impl App {
                 }
                 self.cancel(Tick::Unhover);
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.over_app = None;
+                self.cancel(Tick::DragRest);
+                crate::drop::say(h, None);
+                self.after(Tick::Unhover, 350);
+            }
         }
     }
-    pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
+    /// Utility: something is held over an app on the bar, or over the picture of one of its windows.
+    fn dragged_over(&mut self, n: usize, hit: Option<(Slot, Option<Place>)>) {
+        let spot = hit.and_then(|(slot, place)| self.screens[n].spot(slot, place?));
+        let over = spot.and_then(|(s, r)| match &s.act {
+            Act::App(id) => Some((Over::App(id.clone()), r)),
+            Act::Window(w) => Some((Over::Window(*w), r)),
+            _ => None,
+        });
+        if self.over_app.as_ref().map(|o| &o.0) == over.as_ref().map(|o| &o.0) {
+            return;
+        }
+        self.cancel(Tick::DragRest);
+        if over.is_some() {
+            self.after(Tick::DragRest, DRAG_REST);
+        }
+        let with = match &over {
+            Some((Over::App(id), _)) if crate::drop::files_over() && smooth_platform::apps::opens_files(id) => Some(crate::drop::Goes::With(self.st.app_name(id))),
+            _ => None,
+        };
+        crate::drop::say(self.screens[n].input, with);
+        self.over_app = over.map(|(o, r)| (o, r, self.screens[n].m.id));
+    }
+    /// Utility: it was held there long enough. The window comes, and what is dragged can be let go in it.
+    pub fn drag_rests(&mut self) {
+        let Some((over, r, monitor)) = self.over_app.clone() else { return };
+        let window = match &over {
+            Over::Window(h) => *h,
+            Over::App(id) => match self.st.windows_on(id, monitor)[..] {
+                [] => return,
+                [w] => w.hwnd,
+                // Which one is meant is asked with their pictures.
+                _ => return self.open_soft(What::Windows(id.clone()), monitor, r),
+            },
+        };
+        if self.soft {
+            self.turn_away();
+        }
+        if let Over::App(id) = over {
+            self.poke(&id, Poke::Hop(STEP));
+        }
+        wins::activate(window);
+    }
+    pub fn dropped(&mut self, h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        // Utility: on an app it is opened with that.
+        self.cancel(Tick::DragRest);
+        crate::drop::say(h, None);
+        if let Some((Over::App(id), ..)) = self.over_app.take().filter(|_| !files.is_empty()) {
+            if smooth_platform::apps::opens_files(&id) {
+                let own = |w: &&wins::Win| self.st.owner.get(&w.hwnd) == Some(&id);
+                let exe = self.st.wins.iter().find(own).map_or(String::new(), |w| w.exe.clone());
+                self.expect();
+                self.starts(&id);
+                util::thread("open with", move || {
+                    if !smooth_platform::apps::open_files(&id, &exe, &files) {
+                        eprintln!("cannot open files with {id}");
+                    }
+                });
+                return self.after(Tick::Unhover, 350);
+            }
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

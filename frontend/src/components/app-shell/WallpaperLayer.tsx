@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { invoke, insideTauri } from '../../lib/bridge';
+import { dropPicture, pictureUrl } from '../../lib/pictures';
 
 interface Wallpaper {
   image: string | null;
@@ -47,27 +48,55 @@ function measure(wallpaper: Wallpaper) {
   }
 }
 
+/** The picture, blurred as `blur` pixels would on a screen 1920 wide, and small. */
+async function softened(image: string, blur: number): Promise<string> {
+  const img = new Image();
+  img.src = image;
+  await img.decode();
+  const width = 384;
+  const height = Math.max(1, Math.round((width * img.naturalHeight) / img.naturalWidth));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return image;
+  const soft = (blur * width) / 1920;
+  ctx.filter = `blur(${soft}px) saturate(1.35)`;
+  // A little larger than the canvas, or its edges would fade to nothing.
+  const over = soft * 2;
+  ctx.drawImage(img, -over, -over, width + 2 * over, height + 2 * over);
+  return canvas.toDataURL('image/jpeg', 0.9);
+}
+
 /**
  * The painted Acrylic/Glass backdrop: the desktop wallpaper, blurred, laid
  * out at the monitor's size and shifted by the window's position, so it lines
  * up with the real desktop and moves as the window moves, like Mica.
  *
- * The blur is a CSS filter on a static element, so Chromium rasterizes it
- * once; moving the window only changes a transform.
+ * It is blurred once, into a small picture. The full one would take some 30 MB
+ * decoded, and a CSS blur of that size far more on the graphics card.
  */
-export function WallpaperLayer({ active }: { active: boolean }) {
+export function WallpaperLayer({ kind }: { kind: string }) {
+  const active = kind === 'acrylic' || kind === 'glass';
   const [wallpaper, setWallpaper] = useState<Wallpaper | null>(null);
   const layer = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!active || wallpaper || !insideTauri) return;
+    if (!active || !insideTauri) return;
+    let disposed = false;
     invoke<Wallpaper>('window_wallpaper')
-      .then((value) => {
+      .then(async ({ image: sent, color }) => {
+        const value = { image: sent && pictureUrl(sent), color };
         measure(value);
-        setWallpaper(value);
+        const image = value.image && (await softened(value.image, kind === 'acrylic' ? 64 : 48));
+        dropPicture(value.image);
+        if (!disposed) setWallpaper({ ...value, image });
       })
-      .catch(() => setWallpaper({ image: null, color: null }));
-  }, [active, wallpaper]);
+      .catch(() => !disposed && setWallpaper({ image: null, color: null }));
+    return () => {
+      disposed = true;
+    };
+  }, [active, kind]);
 
   // Runs once the layer exists (it renders only after the wallpaper loads),
   // then again on every move, resize or DPI change.

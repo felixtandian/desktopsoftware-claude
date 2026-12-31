@@ -159,7 +159,7 @@ mod imp {
     use super::{InstallOutcome, InstallResult, Progress, ole_date, version_from_title};
     use crate::DriverOffer;
 
-    const CLIENT_ID: &str = "Windows All-in-One Utility";
+    const CLIENT_ID: &str = core_model::APP_NAME;
     const CRITERIA: &str = "IsInstalled=0 and Type='Driver' and IsHidden=0";
 
     pub struct Worker {

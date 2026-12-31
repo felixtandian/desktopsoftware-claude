@@ -22,6 +22,12 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+/// Utility: of what the colour of a window is wanted.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Edging {
+    Bar,
+    Island,
+}
 /// Everything that arrives from other threads.
 pub enum Msg {
     Key(os::keys::Key),
@@ -37,6 +43,8 @@ pub enum Msg {
     Games(Vec<os::steam::Game>),
     /// Utility: somebody calls, or no longer.
     Ringing(Option<os::calls::Ringing>),
+    /// Utility: what the screens show, and how many are connected.
+    Displays((Option<os::displays::Show>, usize)),
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
@@ -45,8 +53,6 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>, Option<Box<Report>>),
     Copied(Copied),
-    /// Utility: the file with the memory of a program, or none if Windows refused.
-    Dumped(String, Option<String>),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -57,6 +63,8 @@ pub enum Msg {
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
+    /// Utility: something else may lie behind the icons.
+    WallpaperChanged,
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -69,10 +77,6 @@ pub enum Msg {
     Github(Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
-    /// How much of the new version is here, 0–1.
-    Fetched(f32),
-    /// It is in place, or what went wrong.
-    Updated(Result<(), String>),
     /// Windows did not lock, sleep, sign out, restart or shut down, and why.
     Refused(Session, String),
     /// The threads of T3 Code, if they could be read.
@@ -86,7 +90,7 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     /// Utility: what the window beside the bar of a screen looks like there.
-    Edge(isize, Option<Color>),
+    Edge(Edging, isize, Option<Color>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// Utility: another picture for a card on the desktop.
@@ -270,7 +274,11 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    /// Utility: the load of the graphics card.
+    pub gpu: bool,
+    /// Utility: how warm it is, too. That may keep the card of a laptop awake.
+    pub celsius: bool,
+    pub top: Option<By>,
     /// Utility: what the task manager shows now, if it is open.
     pub tasks: Option<crate::views::taskman::Need>,
 }
@@ -283,7 +291,15 @@ pub struct Report {
     pub startup: Option<Vec<os::startup::Entry>>,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Utility: change what the screens show, and say how it is then.
+pub fn display(link: &Link, show: os::displays::Show) {
+    let post = link.post(Msg::Displays);
+    os::util::thread("displays", move || {
+        os::displays::set(show);
+        post(os::displays::now());
+    });
+}
+/// Measures the computer when asked, and lists what takes the most of something.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -295,9 +311,9 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(&os::stats::Ask { disks: ask.disks, disk_activity: ask.disk_activity, ..Default::default() });
+            let now = s.sample(&os::stats::Ask { disks: ask.disks, disk_activity: ask.disk_activity, gpu: ask.gpu, celsius: ask.celsius, ..Default::default() });
             let list = match ask.top {
-                Some(m) => Some(s.top(6, if m { By::Memory } else { By::Cpu }, &Default::default())),
+                Some(by) => Some(s.top(6, by, &Default::default())),
                 None => {
                     s.clear_top();
                     None
@@ -310,7 +326,12 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
                 let (machine, procs) = watch.get_or_insert_with(Default::default);
                 Box::new(Report {
                     machine: machine.look(),
-                    procs: need.procs.then(|| procs.look()),
+                    procs: need.procs.then(|| {
+                        let graphics = s.graphics();
+                        let mut all = procs.look();
+                        all.iter_mut().for_each(|p| p.gpu = graphics.get(&p.pid).copied().unwrap_or(0.0));
+                        all
+                    }),
                     users: need.procs.then(os::procs::users),
                     services: need.services.then(os::services::list),
                     startup: need.startup.then(os::startup::list),
@@ -691,11 +712,11 @@ fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
 
 /// `screens`: the ones that need a blurred picture, as id, x, y, width, height.
 /// Utility: the colour of a window along the line `x, y, w`, right beside the bar of that screen.
-pub fn edge_colour(link: &Link, monitor: isize, window: isize, line: (i32, i32, i32)) {
+pub fn edge_colour(link: &Link, beside: Edging, monitor: isize, window: isize, line: (i32, i32, i32)) {
     let link = link.clone();
     thread("edge", move || {
         let colour = os::glassed::colour_along(window, line);
-        link.send(Msg::Edge(monitor, colour.map(|[r, g, b]| smooth_core::color::rgb((r as u32) << 16 | (g as u32) << 8 | b as u32))));
+        link.send(Msg::Edge(beside, monitor, colour.map(|[r, g, b]| smooth_core::color::rgb((r as u32) << 16 | (g as u32) << 8 | b as u32))));
     });
 }
 /// Utility: the words of what is playing, from the free library of lyrics at lrclib.net. One question after the other, and only
@@ -719,8 +740,10 @@ pub fn lyrics(link: &Link, key: String, asks: Vec<String>, duration: f64) {
         link.send(Msg::Lyrics(key, (!failed || !found.lines.is_empty()).then_some(found)));
     });
 }
+static WALLS: AtomicU64 = AtomicU64::new(0);
 pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i32, i32)>) {
     let link = link.clone();
+    let turn = WALLS.fetch_add(1, SeqCst) + 1;
     thread("wallpaper", move || {
         let mut live = os::livewall::Live::new();
         let on_main = os::util::monitors().into_iter().find(|m| m.id == os::util::monitor_at(main.0, main.1)).map_or((main.0, main.1, 1, 1), |m| (m.x, m.y, m.w, m.h));
@@ -739,7 +762,10 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
                 (id, p)
             })
             .collect();
-        link.send(Msg::Wallpaper(small, accent, blurred));
+        // Utility: one that took longer must not come after a newer one and bring back what is gone.
+        if WALLS.load(SeqCst) == turn {
+            link.send(Msg::Wallpaper(small, accent, blurred));
+        }
     });
 }
 

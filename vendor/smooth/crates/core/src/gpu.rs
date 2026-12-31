@@ -27,6 +27,15 @@ impl Load {
     pub fn card(&self, card: u64) -> f32 {
         self.of(|w| w.card == card)
     }
+    /// Utility: what each process asks of the graphics cards: its share of the engine it uses the most, on whichever card.
+    pub fn programs(&self) -> HashMap<u32, f32> {
+        let mut out = HashMap::new();
+        for w in &self.0 {
+            let most: &mut f32 = out.entry(w.pid).or_default();
+            *most = most.max(w.share.min(1.0));
+        }
+        out
+    }
     /// What some processes ask of a card together.
     pub fn program(&self, card: u64, pids: &[u32]) -> f32 {
         self.of(|w| w.card == card && pids.contains(&w.pid))
@@ -142,6 +151,9 @@ mod tests {
         let l = e.next(2000, &[(one(1, 0), 800), (one(2, 0), 700), (one(1, 3), 1300), (one(9, 0), 5000), ((1, 8, 0), 0)]);
         assert_eq!([l.card(7), l.card(8)], [0.5, 0.0]);
         assert_eq!([l.program(7, &[1]), l.program(7, &[2]), l.program(7, &[1, 2]), l.program(7, &[9])], [0.4, 0.2, 0.5, 0.0]);
+        let mut each: Vec<_> = l.programs().into_iter().collect();
+        each.sort_by_key(|p| p.0);
+        assert_eq!(each, [(1, 0.4), (2, 0.2)], "each by its busiest engine, and only who does something");
         // Two clocks that are not read at the very same moment.
         assert_eq!(e.next(2100, &[(one(1, 0), 1000)]).card(7), 1.0);
         assert_eq!(e.next(2100, &[(one(1, 0), 1200)]).card(7), 0.0);

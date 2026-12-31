@@ -96,15 +96,31 @@ mod windows_impl {
 /// a driver has finished loading.
 const ASK_AGAIN: Duration = Duration::from_secs(60);
 
+/// How long a value is good for: these zones are coarse and slow, and the
+/// question runs through WMI, which works for it in a process of its own.
+const GOOD_FOR: Duration = Duration::from_secs(5);
+
 /// Windows' own temperature sensors. Belongs to one thread.
 #[derive(Default)]
 pub struct CpuTemperature {
+    last: Option<(Instant, f32)>,
+    resting: bool,
     source: Option<windows_impl::Source>,
     nothing_since: Option<Instant>,
 }
 
 impl CpuTemperature {
+    pub fn set_watched(&mut self, watched: bool) {
+        self.resting = !watched;
+    }
+
     pub fn read(&mut self) -> Metric<f32> {
+        let good_for = if self.resting { ASK_AGAIN } else { GOOD_FOR };
+        if let Some((since, value)) = self.last
+            && since.elapsed() < good_for
+        {
+            return Metric::available(value);
+        }
         if self
             .nothing_since
             .is_none_or(|since| since.elapsed() >= ASK_AGAIN)
@@ -112,6 +128,7 @@ impl CpuTemperature {
             let source = self.source.get_or_insert_with(windows_impl::Source::open);
             if let Some(value) = source.read() {
                 self.nothing_since = None;
+                self.last = Some((Instant::now(), value));
                 return Metric::available(value);
             }
             self.nothing_since = Some(Instant::now());

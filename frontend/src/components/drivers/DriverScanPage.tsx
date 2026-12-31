@@ -50,7 +50,7 @@ function Counter({ label, value, tone }: { label: string; value: number | string
   );
 }
 
-/** Driver Booster home: scan, review and update drivers. */
+/** Driver Updater home: scan, review and update drivers. */
 export function DriverScanPage() {
   const { report, inventory, phase, error, loadLast, loadInventory, scan, install, setIgnored } = useDriverStore();
   const elevated = useElevated();

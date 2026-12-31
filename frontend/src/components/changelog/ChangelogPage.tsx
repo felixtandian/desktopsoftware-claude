@@ -1,15 +1,20 @@
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Info, Minus, Plus, Sparkles, Wrench } from 'lucide-react';
+import { ArrowRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Info, Minus, Plus, Sparkles, Wrench } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Fragment, useMemo, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { CHANGELOG } from '../../data/changelog';
+import { placeOfChange } from '../../data/changePlaces';
+import type { ChangePlace } from '../../data/changePlaces';
 import { CHANGE_KINDS, CHANGE_LABEL, formatReleaseDate } from '../../lib/changelog';
 import type { ChangeKind, Release } from '../../lib/changelog';
 import { cn } from '../../lib/cn';
 import { springSoft } from '../../lib/motion';
+import { goToChange } from '../../lib/goToChange';
+import { placeName } from '../app-shell/routes';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/Display';
 import { SegmentedControl } from '../ui/SegmentedControl';
+import { SHORT_NAME } from '../../lib/edition';
 
 const KIND_STYLE: Record<ChangeKind, { color: string; icon: ComponentType<{ size?: number; 'aria-hidden'?: boolean }> }> = {
   new: { color: 'var(--accent)', icon: Plus },
@@ -45,9 +50,30 @@ function badgeDigits(version: string): string {
   return `${major}${minor}`;
 }
 
-export function ReleaseSections({ release }: { release: Release }) {
+function GoThere({ place, onGo }: { place: ChangePlace; onGo: (place: ChangePlace) => void }) {
+  const where = placeName(place.view);
+  return (
+    <button
+      type="button"
+      onClick={() => onGo(place)}
+      title={`Opens ${where}`}
+      className="glass-pill group ml-auto inline-flex h-7 shrink-0 items-center gap-1.5 self-start whitespace-nowrap px-3 text-[11.5px] font-semibold text-text transition-colors hover:bg-[var(--hover)]"
+    >
+      Go there<span className="sr-only">: {place.spot ?? where}</span>
+      <ArrowRight size={12} className="text-accent transition-transform group-hover:translate-x-0.5" aria-hidden />
+    </button>
+  );
+}
+
+/** What a version has changed. With `onGo`, whatever can be seen in the app has a button that leads there. */
+export function ReleaseSections({ release, onGo }: { release: Release; onGo?: (place: ChangePlace) => void }) {
   return (
     <div className="flex flex-col gap-4">
+      {release.intro && (
+        <p className="selectable rounded-[var(--r-md)] px-4 py-3 text-[13px] font-medium leading-relaxed text-text" style={{ background: 'color-mix(in srgb, var(--accent) 12%, transparent)' }}>
+          <RichText text={release.intro} />
+        </p>
+      )}
       {CHANGE_KINDS.filter((kind) => release.changes[kind].length > 0).map((kind) => {
         const { color, icon: Icon } = KIND_STYLE[kind];
         return (
@@ -60,14 +86,18 @@ export function ReleaseSections({ release }: { release: Release }) {
               <span className="text-[11.5px] font-medium text-faint">{release.changes[kind].length}</span>
             </h4>
             <ul className="flex flex-col gap-1.5 pl-1">
-              {release.changes[kind].map((item, index) => (
+              {release.changes[kind].map((item, index) => {
+                const place = onGo && placeOfChange(release.version, item);
+                return (
                 <li key={index} className="flex gap-2.5 text-[12.5px] leading-relaxed text-muted">
                   <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden />
                   <span className="selectable">
                     <RichText text={item} />
                   </span>
+                  {place && onGo && <GoThere place={place} onGo={onGo} />}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           </section>
         );
@@ -165,7 +195,7 @@ function ReleaseCard({ release, index, open, onToggle, latest }: { release: Rele
             className="relative overflow-hidden"
           >
             <div className="px-6 py-5">
-              <ReleaseSections release={release} />
+              <ReleaseSections release={release} onGo={goToChange} />
             </div>
           </motion.div>
         )}
@@ -174,7 +204,7 @@ function ReleaseCard({ release, index, open, onToggle, latest }: { release: Rele
   );
 }
 
-/** Dashed timeline with a glowing pulse that travels down and loops. */
+/** Dashed timeline with a glowing pulse that travels down once. */
 function TimelineRail({ count }: { count: number }) {
   const reduced = useReducedMotion();
   return (
@@ -182,11 +212,11 @@ function TimelineRail({ count }: { count: number }) {
       <div className="absolute inset-0" style={{ backgroundImage: 'linear-gradient(var(--border-strong) 55%, transparent 0)', backgroundSize: '1px 9px' }} />
       {!reduced && (
         <motion.div
-          className="absolute left-1/2 h-24 w-[3px] -translate-x-1/2 rounded-full"
+          className="absolute left-1/2 top-0 h-24 w-[3px] -translate-x-1/2 rounded-full"
           style={{ background: 'linear-gradient(transparent, rgb(var(--accent-rgb) / 0.9), transparent)', boxShadow: '0 0 12px rgb(var(--accent-rgb) / 0.6)' }}
-          initial={{ top: '-6rem', opacity: 0 }}
-          animate={{ top: ['-6rem', '100%'], opacity: [0, 1, 1, 0] }}
-          transition={{ duration: Math.max(4, count * 2.2), ease: 'linear', repeat: Infinity, times: [0, 0.08, 0.92, 1], repeatDelay: 0.4 }}
+          initial={{ y: 0, opacity: 0 }}
+          animate={{ y: Math.min(count, 5) * 160, opacity: [0, 1, 1, 0] }}
+          transition={{ duration: 4, ease: 'linear', opacity: { duration: 4, times: [0, 0.1, 0.8, 1] } }}
         />
       )}
     </div>
@@ -197,22 +227,21 @@ function Banner({ children }: { children: ReactNode }) {
   return (
     <section className="panel glass liquid relative overflow-hidden" style={{ borderRadius: 'var(--r-xl)' }} aria-label="What's new">
       <div className="relative h-36 overflow-hidden">
-        {/* Drifting color ribbons standing in for the reference artwork. */}
-        {[
-          ['var(--accent)', '8%', '-30%', 0],
-          ['var(--cat-images)', '38%', '-45%', 1.5],
-          ['var(--cat-audio)', '64%', '-25%', 3],
-          ['var(--cat-documents)', '82%', '-40%', 4.5],
-        ].map(([color, left, top, delay]) => (
-          <motion.span
-            key={String(color)}
-            className="absolute h-56 w-64 rounded-[40%] opacity-70 blur-2xl"
-            style={{ left: String(left), top: String(top), background: `linear-gradient(135deg, ${String(color)}, transparent 75%)` }}
-            animate={{ x: [0, 18, 0], y: [0, 10, 0], rotate: [0, 8, 0] }}
-            transition={{ duration: 12, repeat: Infinity, ease: 'easeInOut', delay: Number(delay) }}
-            aria-hidden
-          />
-        ))}
+        {/* Soft colors standing in for the reference artwork: gradients, which need no blur. */}
+        <div
+          className="absolute inset-0 opacity-70"
+          style={{
+            background: [
+              ['var(--accent)', '18%'],
+              ['var(--cat-images)', '44%'],
+              ['var(--cat-audio)', '68%'],
+              ['var(--cat-documents)', '90%'],
+            ]
+              .map(([color, left]) => `radial-gradient(ellipse 24% 110% at ${left} 20%, ${color}, transparent)`)
+              .join(', '),
+          }}
+          aria-hidden
+        />
         <h2 className="relative grid h-full place-items-center font-display text-[34px] font-bold tracking-tight text-text">What's new?</h2>
       </div>
       <div className="relative flex flex-wrap items-center gap-3 border-t border-border px-6 py-3.5">{children}</div>
@@ -244,7 +273,7 @@ export function ChangelogPage() {
       <Banner>
         <Info size={15} className="shrink-0 text-faint" aria-hidden />
         <p className="flex-1 text-[12.5px] italic text-muted">
-          A changelog of the latest <span className="font-semibold not-italic text-text">All-in-One Utility</span> feature releases, improvements and fixes.
+          A changelog of the latest <span className="font-semibold not-italic text-text">{SHORT_NAME}</span> feature releases, improvements and fixes.
         </p>
         {years.length > 1 && (
           <SegmentedControl

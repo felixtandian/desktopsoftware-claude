@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { invoke } from '../../lib/bridge';
+import { dropPicture, pictureUrl, smallerPicture } from '../../lib/pictures';
 
 interface Wallpaper {
   image: string | null;
@@ -77,27 +78,41 @@ export function vividColour(data: ArrayLike<number>): string | null {
   return `#${colour.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
 }
 
-function accentOf(image: string): Promise<string | null> {
+function loaded(image: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      // As many points as the widgets look at: thin lines of a strong colour count, too.
-      canvas.width = 320;
-      canvas.height = 180;
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      if (!context) return resolve(null);
-      context.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(vividColour(context.getImageData(0, 0, canvas.width, canvas.height).data));
-    };
+    img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = image;
   });
 }
 
-async function load(): Promise<Wallpaper> {
-  const { image, color } = await invoke<{ image: string | null; color: string | null }>('window_wallpaper');
-  return { image, color, accent: image ? await accentOf(image) : null, ready: true };
+function accentOf(picture: HTMLImageElement): string | null {
+  const canvas = document.createElement('canvas');
+  // As many points as the widgets look at: thin lines of a strong colour count, too.
+  canvas.width = 320;
+  canvas.height = 180;
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) return null;
+  context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+  return vividColour(context.getImageData(0, 0, canvas.width, canvas.height).data);
+}
+
+/** No preview is wider than that. The whole picture of a 4K screen takes 33 MB for as long as it is shown. */
+const WIDEST = 1600;
+/** Which wallpaper `latest` is, so that the same one is not sent again. */
+let known: string | null = null;
+
+/** Null while it is still the one there is. */
+async function load(): Promise<Wallpaper | null> {
+  const { image, color, stamp } = await invoke<{ image: string | null; color: string | null; stamp?: string | null }>('window_wallpaper', { known });
+  if (stamp && stamp === known) return color === latest.color ? null : { ...latest, color };
+  const whole = image && pictureUrl(image);
+  const picture = whole ? await loaded(whole) : null;
+  const small = picture && (await smallerPicture(picture, WIDEST));
+  if (small) dropPicture(whole);
+  known = stamp ?? null;
+  return { image: small || whole, color, accent: picture && accentOf(picture), ready: true };
 }
 
 /** The last one that was read, for all previews. */
@@ -108,8 +123,11 @@ const listeners = new Set<(wallpaper: Wallpaper) => void>();
 function read(): Promise<void> {
   reading ??= load()
     .then((wallpaper) => {
-      if (wallpaper.image === latest.image && wallpaper.color === latest.color && latest.ready) return;
+      if (!wallpaper) return;
+      const old = latest.image;
       latest = wallpaper;
+      // The previews show it until they are told of the new one.
+      if (old !== latest.image) window.setTimeout(() => dropPicture(old), 1000);
     })
     .catch(() => {
       latest = { ...latest, ready: true };

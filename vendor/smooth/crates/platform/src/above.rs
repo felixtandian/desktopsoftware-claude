@@ -16,6 +16,10 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
+// 32 bits wide on a 32-bit Windows, and these are not.
+#[cfg(test)]
+use crate::util::long::GetWindowLongPtrW;
+use crate::util::long::SetWindowLongPtrW;
 
 const CLASS: PCWSTR = w!("SmoothShellKeys");
 /// The windows of the app for our requests: of the process that sees the keys, and of the one that starts it.
@@ -153,6 +157,8 @@ pub fn forward(h: HWND) -> bool {
 mod tests {
     use super::*;
     // The same numbers as in the tests of the app, crates/core-widgets/src/keys.rs and keys/filter.rs.
+    // On 32 bits the second number is cut off. The app sends none there.
+    #[cfg(target_pointer_width = "64")]
     #[test]
     fn a_key_from_two_numbers() {
         let p = Passed::read(0x3109, 0x7_8000_0001);

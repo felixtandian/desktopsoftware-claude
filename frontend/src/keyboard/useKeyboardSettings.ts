@@ -2,14 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { invoke } from '../lib/bridge';
 import { messageOf } from '../lib/errors';
 import { onBackendEvent } from '../lib/events';
-import { KEYBOARD_PREVIEW_EVENT, KEYBOARD_SETTINGS_EVENT, type KeyboardSettings } from './types';
+import { KEYBOARD_SETTINGS_EVENT, type KeyboardSettings } from './types';
 
 /**
- * Keyboard overlay settings, shared by the HUD, the Keyboard page and the
- * overlay controls, and the letters of the user's keyboard layout. A HUD
- * window (`screen`) also follows what is being dragged but not yet saved.
+ * Keyboard overlay settings, shared by the Keyboard page and the overlay
+ * controls, and the letters of the user's keyboard layout.
  */
-export function useKeyboardSettings(screen = false) {
+export function useKeyboardSettings() {
   const [settings, setSettings] = useState<KeyboardSettings | null>(null);
   const [letters, setLetters] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -22,21 +21,18 @@ export function useKeyboardSettings(screen = false) {
   useEffect(() => {
     invoke<KeyboardSettings>('keyboard_get').then(setSettings).catch(() => {});
     invoke<Record<number, string>>('keyboard_labels').then((found) => setLetters(found ?? {})).catch(() => {});
-    const unlisten: (() => void)[] = [];
+    let unlisten: (() => void) | undefined;
     let disposed = false;
-    const events = screen ? [KEYBOARD_SETTINGS_EVENT, KEYBOARD_PREVIEW_EVENT] : [KEYBOARD_SETTINGS_EVENT];
-    for (const event of events) {
-      void onBackendEvent<KeyboardSettings>(event, setSettings).then((fn) => {
-        if (disposed) fn();
-        else unlisten.push(fn);
-      });
-    }
+    void onBackendEvent<KeyboardSettings>(KEYBOARD_SETTINGS_EVENT, setSettings).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
     return () => {
       disposed = true;
-      unlisten.forEach((fn) => fn());
+      unlisten?.();
       cancelAnimationFrame(frame.current);
     };
-  }, [screen]);
+  }, []);
 
   const update = useCallback(async (patch: Partial<KeyboardSettings>) => {
     const current = latest.current;

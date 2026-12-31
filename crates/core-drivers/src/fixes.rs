@@ -338,7 +338,7 @@ pub fn display_status(devices: &[DeviceDriver]) -> DisplayStatus {
 
 /// Plain-text driver report for "System information > Export".
 pub fn driver_report_text(devices: &[DeviceDriver]) -> String {
-    let mut text = String::from("Windows All-in-One Utility - driver report\r\n\r\n");
+    let mut text = format!("{} - driver report\r\n\r\n", core_model::APP_NAME);
     for device in devices {
         text.push_str(&format!(
             "{} [{:?}]\r\n  Driver: {} {} ({})\r\n  Provider: {}  INF: {}  Signed: {}\r\n  Status: {}\r\n\r\n",

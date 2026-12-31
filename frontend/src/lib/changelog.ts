@@ -20,6 +20,8 @@ export interface Release {
   version: string;
   /** ISO date (yyyy-mm-dd) or '' when unknown. */
   date: string;
+  /** What is written above the first list: what the version is about. */
+  intro: string;
   changes: Record<ChangeKind, string[]>;
 }
 
@@ -53,6 +55,8 @@ export function parseChangelog(markdown: string): Release[] {
   let release: Release | null = null;
   let kind: ChangeKind | null = null;
   let bullet: string | null = null;
+  // Before the first list or heading of a version.
+  let above = false;
 
   const flush = () => {
     if (release && kind && bullet !== null) {
@@ -72,21 +76,24 @@ export function parseChangelog(markdown: string): Release[] {
         release = null;
         continue;
       }
-      release = { version: name.replace(/^v/, ''), date: version[2] ?? '', changes: emptyChanges() };
+      release = { version: name.replace(/^v/, ''), date: version[2] ?? '', intro: '', changes: emptyChanges() };
       releases.push(release);
       // Sections without a ### heading count as "new".
       kind = 'new';
+      above = true;
       continue;
     }
     const heading = line.match(/^###\s+(.+)$/);
     if (heading) {
       flush();
+      above = false;
       kind = HEADING_KIND[(heading[1] ?? '').trim().toLowerCase()] ?? 'improved';
       continue;
     }
     const item = line.match(/^\s*[-*]\s+(.*)$/);
     if (item) {
       flush();
+      above = false;
       bullet = item[1] ?? '';
       continue;
     }
@@ -95,6 +102,7 @@ export function parseChangelog(markdown: string): Release[] {
       bullet += ` ${line.trim()}`;
       continue;
     }
+    if (release && above && line.trim() !== '') release.intro = cleanInline(`${release.intro} ${line}`);
     if (line.trim() === '') flush();
   }
   flush();

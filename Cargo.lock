@@ -568,7 +568,7 @@ dependencies = [
 
 [[package]]
 name = "core-cleaner"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-model",
  "serde",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "core-color"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-system",
  "serde",
@@ -593,6 +593,7 @@ name = "core-debloat"
 version = "0.1.0"
 dependencies = [
  "core-model",
+ "core-system",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -601,9 +602,11 @@ dependencies = [
 
 [[package]]
 name = "core-drivers"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "base64 0.22.1",
+ "core-model",
+ "core-system",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
@@ -617,9 +620,11 @@ dependencies = [
 
 [[package]]
 name = "core-files"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "blake3",
+ "core-model",
+ "core-system",
  "rayon",
  "serde",
  "thiserror 2.0.21",
@@ -669,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "core-metrics"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-model",
  "nvml-wrapper",
@@ -681,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "core-model"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -689,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "core-process"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "serde",
  "sysinfo",
@@ -698,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "core-storage"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-model",
  "hmac",
@@ -711,12 +716,13 @@ dependencies = [
 
 [[package]]
 name = "core-system"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-model",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "windows",
  "windows-sys 0.101.0",
  "winreg",
 ]
@@ -739,8 +745,9 @@ dependencies = [
 
 [[package]]
 name = "core-widgets"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
+ "core-model",
  "core-system",
  "reqwest 0.12.28",
  "serde",
@@ -4809,10 +4816,12 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "utility-uninstaller"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-files",
+ "core-model",
  "core-system",
+ "static_vcruntime",
  "tauri-winres",
  "windows-sys 0.101.0",
  "winreg",
@@ -4820,9 +4829,10 @@ dependencies = [
 
 [[package]]
 name = "utility-updater"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "core-update",
+ "static_vcruntime",
  "tauri-winres",
  "windows",
  "zip",
@@ -5166,7 +5176,7 @@ dependencies = [
 
 [[package]]
 name = "windows-all-in-one-utility"
-version = "1.6.1"
+version = "1.6.2"
 dependencies = [
  "base64 0.22.1",
  "core-cleaner",
@@ -5196,6 +5206,7 @@ dependencies = [
  "tracing-subscriber",
  "webview2-com",
  "windows",
+ "windows-numerics",
 ]
 
 [[package]]

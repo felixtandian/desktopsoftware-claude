@@ -169,7 +169,10 @@ pub fn icon(h: isize) -> Option<Pixels> {
         SendMessageTimeoutW(w, WM_GETICON, WPARAM(kind as usize), LPARAM(0), SMTO_ABORTIFHUNG, 300, Some(&mut out));
         out
     };
+    #[cfg(target_pointer_width = "64")]
     let of_class = |i| unsafe { GetClassLongPtrW(w, i) };
+    #[cfg(target_pointer_width = "32")]
+    let of_class = |i| unsafe { GetClassLongW(w, i) as usize };
     // These belong to the window and are not ours to destroy.
     let read = |i: usize| (i != 0).then(|| image::from_hicon(HICON(i as _))).flatten();
     let own = [ICON_BIG, ICON_SMALL2, ICON_SMALL].into_iter().find_map(|k| read(asked(k)));
@@ -590,16 +593,17 @@ pub fn listed_game(exe: &str) -> bool {
     const LIST: &str = r"System\GameConfigStore\Children";
     /// A game started for the first time may join the list a moment later, so a no is asked about again.
     const AGAIN: Duration = Duration::from_secs(5);
-    thread_local!(static LAST: RefCell<(String, bool, Option<Instant>)> = const { RefCell::new((String::new(), false, None)) });
+    // Utility: all of them at once. Asked for one program after the other, the whole list was read for each.
+    thread_local!(static LAST: RefCell<(std::collections::HashSet<String>, Option<Instant>)> = Default::default());
     if exe.is_empty() {
         return false;
     }
     LAST.with_borrow_mut(|last| {
-        if last.0 != exe || !last.1 && last.2.is_none_or(|t| t.elapsed() > AGAIN) {
-            let yes = reg_keys(HKEY_CURRENT_USER, LIST).iter().any(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath").is_some_and(|p| p.to_lowercase() == exe));
-            *last = (exe.into(), yes, Some(Instant::now()));
+        if !last.0.contains(exe) && last.1.is_none_or(|t| t.elapsed() > AGAIN) {
+            let all = reg_keys(HKEY_CURRENT_USER, LIST).iter().filter_map(|k| reg_text(HKEY_CURRENT_USER, &format!("{LIST}\\{k}"), "MatchedExeFullPath")).map(|p| p.to_lowercase()).collect();
+            *last = (all, Some(Instant::now()));
         }
-        last.1
+        last.0.contains(exe)
     })
 }
 

@@ -39,13 +39,27 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
+/// Utility: the two calls with the width they have on 64 bits. On a 32-bit Windows they have only 32.
+#[allow(non_snake_case, clippy::missing_safety_doc, clippy::unnecessary_cast)]
+pub mod long {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging as w;
+    pub unsafe fn GetWindowLongPtrW(h: HWND, i: w::WINDOW_LONG_PTR_INDEX) -> isize {
+        unsafe { w::GetWindowLongPtrW(h, i) as isize }
+    }
+    pub unsafe fn SetWindowLongPtrW(h: HWND, i: w::WINDOW_LONG_PTR_INDEX, to: isize) -> isize {
+        unsafe { w::SetWindowLongPtrW(h, i, to as _) as isize }
+    }
+}
+
 /// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
     }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join(smooth_core::APP)
+    // Utility: in a package, the folder everybody can see.
+    crate::package::folder().unwrap_or(base).join(smooth_core::APP)
 }
 
 pub fn now() -> i64 {
@@ -330,6 +344,10 @@ pub fn open(target: &str) -> bool {
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    // Utility: outside of the package. Only what an administrator starts is that anyway.
+    if crate::package::STORE && !admin && crate::package::outside(target, args, &dir, "open").is_ok() {
+        return true;
+    }
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
@@ -337,6 +355,9 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
+    if crate::package::STORE && crate::package::outside(path, "", "", "edit").is_ok() {
+        return true;
+    }
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// Show a file selected in its folder.
@@ -399,6 +420,23 @@ pub fn last_input() -> u32 {
     let _ = unsafe { GetLastInputInfo(&mut i) };
     i.dwTime
 }
+/// Utility: nobody can see anything now: the display is off, or somebody has locked the PC.
+static UNSEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn unseen(on: bool) {
+    UNSEEN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+/// Utility: how long to wait before the next look at something Windows does not tell of: longer while nobody could see it.
+pub fn pace(d: std::time::Duration) -> std::time::Duration {
+    if UNSEEN.load(std::sync::atomic::Ordering::Relaxed) {
+        d * 6
+    } else {
+        d
+    }
+}
+/// Utility: used from another PC. Everything that moves goes over the network then.
+pub fn remote() -> bool {
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+}
 /// Seconds since the last key press or mouse move.
 pub fn idle_seconds() -> u32 {
     unsafe { windows::Win32::System::SystemInformation::GetTickCount() }.wrapping_sub(last_input()) / 1000
@@ -434,6 +472,10 @@ pub fn utf16(b: &[u8]) -> String {
 /// Which Windows this is.
 pub fn build() -> u32 {
     static BUILD: OnceLock<u32> = OnceLock::new();
+    // Utility: to look at what Windows 10 gets, without one.
+    if cfg!(debug_assertions) && std::env::var_os("SMOOTH_AS_10").is_some() {
+        return 19045;
+    }
     *BUILD.get_or_init(|| reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber").and_then(|s| s.parse().ok()).unwrap_or(0))
 }
 
@@ -739,6 +781,12 @@ pub fn give_back() {
             HeapCompact(*h, HEAP_FLAGS(0));
         }
     }
+}
+/// Utility: let Windows have the memory nobody has looked at for a while. What is needed comes back by itself, from memory as long
+/// as nothing else has asked for it.
+pub fn rest() {
+    // SAFETY: only this process, and a plain request.
+    let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
 #[cfg(test)]

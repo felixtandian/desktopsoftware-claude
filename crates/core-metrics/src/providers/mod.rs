@@ -12,6 +12,7 @@ pub mod cpu_clock;
 pub mod disk;
 pub mod frames;
 pub mod gpu;
+pub mod gpu_load;
 pub mod smart;
 pub mod smart_native;
 pub mod thermal;
@@ -58,6 +59,17 @@ impl GpuProvider for NoGpuProvider {
             fan_percent: Metric::unavailable(self.reason.clone()),
         }
     }
+}
+
+/// Whether the driver has brought a library that knows the card, without loading
+/// it.
+pub fn has_vendor_library() -> bool {
+    cfg!(feature = "nvidia")
+        && std::env::var_os("SystemRoot").is_some_and(|root| {
+            std::path::Path::new(&root)
+                .join(r"System32\nvml.dll")
+                .is_file()
+        })
 }
 
 /// Builds the best GPU provider available on this machine.

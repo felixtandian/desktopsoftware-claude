@@ -9,7 +9,7 @@ const TICKS = 72;
 type RingState = 'idle' | 'scanning' | 'done-clean' | 'done-issues' | 'done-unknown';
 
 /**
- * Driver Booster's hero control: a ringed button. Idle it invites a scan,
+ * Driver Updater's hero control: a ringed button. Idle it invites a scan,
  * scanning it shows progress with a sweeping arc (a scan can't be stopped
  * halfway, so it offers no Stop), and after a scan it shows the result in the
  * accent (clean) or warn color.

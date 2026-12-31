@@ -24,6 +24,8 @@ use crate::settings::{AppSettings, SettingsPatch, SettingsStore};
 pub struct ReadyInfo {
     pub version: &'static str,
     pub platform: &'static str,
+    /// Mica is part of Windows 11.
+    pub mica_available: bool,
 }
 
 /// Handshake: returns application identity to the frontend.
@@ -32,6 +34,10 @@ pub fn app_ready() -> ReadyInfo {
     ReadyInfo {
         version: env!("CARGO_PKG_VERSION"),
         platform: std::env::consts::OS,
+        mica_available: core_system::os::supported_backdrop(
+            "mica",
+            core_system::os::windows_build(),
+        ) == "mica",
     }
 }
 
@@ -44,6 +50,7 @@ pub fn get_settings(store: State<'_, SettingsStore>) -> AppSettings {
 /// Applies a partial settings update and returns the merged settings.
 #[tauri::command]
 pub async fn update_settings(
+    app: tauri::AppHandle,
     store: State<'_, SettingsStore>,
     audit: State<'_, AuditService>,
     patch: SettingsPatch,
@@ -60,7 +67,13 @@ pub async fn update_settings(
         )
         .map_err(|error| format!("Couldn't change how the app starts at sign-in: {error}"))?;
     }
-    store.update(patch).map_err(|error| error.to_string())
+    let looks = patch.theme.is_some() || patch.mode.is_some() || patch.motion_level.is_some();
+    let saved = store.update(patch).map_err(|error| error.to_string())?;
+    if looks {
+        // The overlays are drawn in the colours of the app.
+        crate::overlay::sync_hud(&app);
+    }
+    Ok(saved)
 }
 
 /// Returns rolled-up telemetry history for a range (oldest first).

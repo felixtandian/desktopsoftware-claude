@@ -16,6 +16,20 @@ thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
+# Only for the package of the Microsoft Store (src/package.rs).
+windows = { version = "0.62", features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
+    "Foundation",
+    "Win32_Foundation",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
 windows-sys = { version = "0.101", features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
@@ -26,6 +40,7 @@ windows-sys = { version = "0.101", features = [
     "Win32_System_Com",
     "Win32_System_Environment",
     "Win32_System_Power",
+    "Win32_System_Registry",
     "Win32_System_Restore",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

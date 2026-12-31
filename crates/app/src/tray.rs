@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_notification::NotificationExt;
 
 use crate::settings::{SettingsPatch, SettingsStore};
 
@@ -70,7 +69,16 @@ pub fn open_main_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     if let Some(place) = LEFT_AT.lock().unwrap().take() {
         config.url = WebviewUrl::App(PathBuf::from(format!("index.html#{place}")));
     }
-    let window = WebviewWindowBuilder::from_config(app, &config)?.build()?;
+    let builder = WebviewWindowBuilder::from_config(app, &config)?.title(core_model::APP_NAME);
+    // Before Windows 11 nothing of Windows fills the window until the page is
+    // there: on a slow PC it would be an empty frame for seconds.
+    let builder = match app.try_state::<SettingsStore>() {
+        Some(store) if crate::ipc::window::is_opaque() => builder
+            .transparent(false)
+            .background_color(crate::ipc::window::ground(&store.get().mode)),
+        _ => builder,
+    };
+    let window = crate::with_engine(builder).build()?;
     // The native backdrop comes before the page, so that the transparent
     // window never flashes empty.
     if let Some(store) = app.try_state::<SettingsStore>() {
@@ -92,6 +100,10 @@ pub async fn window_let_go(window: WebviewWindow, place: String) -> bool {
     *LEFT_AT.lock().unwrap() = Some(place);
     let closed = window.destroy().is_ok();
     if closed {
+        // What only that page could still ask for.
+        let app = window.app_handle();
+        crate::ipc::files::forget_scan(app);
+        crate::ipc::maintenance::forget_plans(app);
         // The browser engine needs a moment to end.
         std::thread::spawn(|| {
             std::thread::sleep(std::time::Duration::from_secs(5));
@@ -101,8 +113,21 @@ pub async fn window_let_go(window: WebviewWindow, place: String) -> bool {
     closed
 }
 
+/// After the start, without a window: most of what the start needed is never
+/// looked at again.
+pub fn rest_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        if app.get_webview_window("main").is_none() {
+            give_back();
+        }
+    });
+}
+
 /// Hands memory back to Windows that is free but kept by the heaps for the
-/// next time. Without a page there is no next time for long.
+/// next time, and what nobody has looked at since. Without a page there is no
+/// next time for long.
 #[cfg(windows)]
 fn give_back() {
     use windows::Win32::Foundation::HANDLE;
@@ -112,6 +137,7 @@ fn give_back() {
     use windows::Win32::System::SystemServices::{
         HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
     };
+    use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     let how = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
         Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
         Flags: 0,
@@ -129,6 +155,7 @@ fn give_back() {
         for heap in &heaps[..count] {
             HeapCompact(*heap, HEAP_FLAGS(0));
         }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
     }
 }
 #[cfg(not(windows))]
@@ -152,7 +179,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(
         app,
         MENU_OPEN,
-        "Open All-in-One Utility",
+        if core_model::STORE {
+            "Open Desktop Utility"
+        } else {
+            "Open All-in-One Utility"
+        },
         true,
         None::<&str>,
     )?;
@@ -178,7 +209,8 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("Windows All-in-One Utility")
+        // Windows shows no "&" in these.
+        .tooltip(core_model::APP_NAME.replace(" & ", " and "))
         .menu(&menu)
         // Left-click opens the window; the menu is on right-click.
         .show_menu_on_left_click(false)
@@ -218,6 +250,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
 /// registered ours (it takes a moment), show it on the taskbar unless the
 /// user has already chosen shown or hidden in Settings.
 pub fn keep_visible() {
+    // What a package writes to the registry, Explorer does not see.
+    if core_model::STORE {
+        return;
+    }
     std::thread::spawn(|| {
         let Ok(exe) = std::env::current_exe() else {
             return;
@@ -258,12 +294,11 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     api.prevent_close();
     let _ = window.hide();
     if !HINT_SHOWN.swap(true, Ordering::Relaxed) {
-        let _ = app
-            .notification()
-            .builder()
-            .title("Still running in the background")
-            .body("All-in-One Utility is in the notification area. Turn off Close to tray in Settings to quit when you close the window.")
-            .show();
+        let _ = crate::toast::show(
+            app,
+            "Still running in the background",
+            "The app is in the notification area. Turn off Close to tray in Settings to quit when you close the window.",
+        );
     }
 }
 

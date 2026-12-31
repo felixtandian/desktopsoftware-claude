@@ -47,12 +47,14 @@ use windows::UI::Composition::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Day,
+    /// The notifications that came in before.
+    Notes,
     One(Activity),
 }
 impl Tab {
     pub fn activity(self) -> Option<Activity> {
         match self {
-            Tab::Day => None,
+            Tab::Day | Tab::Notes => None,
             Tab::One(a) => Some(a),
         }
     }
@@ -226,6 +228,8 @@ struct Pane {
     bubbles: Vec<(Activity, Piece)>,
     leaving: Vec<(Surface, Instant)>,
     view: View,
+    /// Utility: the window it lies on, for an island in the colour of that.
+    beside: crate::overlay::Beside,
     /// All of it is on its way up, and out of sight then.
     gone: Option<Instant>,
     region: Vec<(i32, i32, i32, i32, i32)>,
@@ -250,6 +254,8 @@ fn style(gfx: &Rc<Gfx>, st: &State, k: f32, m: &Monitor, at: (i32, i32, i32, i32
             l.stretch()?;
             (Backdrop::Wallpaper(l.brush().cast()?), Some(l))
         }
+        // Utility: as for the bar on Windows 10, until the wallpaper has been read.
+        None if !smooth_platform::util::win11() => (Backdrop::Solid, None),
         None => (Backdrop::Live, None),
     };
     Ok((GlassStyle::new(gfx, backdrop, k, strength)?, layer))
@@ -286,6 +292,7 @@ impl Pane {
                 bubbles: vec![],
                 leaving: vec![],
                 view: View::Away,
+                beside: Default::default(),
                 gone: None,
                 region: vec![],
                 bounds: (0, 0, 1, 1),
@@ -339,6 +346,8 @@ impl Pane {
             View::Rest => Some(Face::Rest),
             View::Pill => Some(view::pill(st, Instant::now())),
             View::Moment if st.notch.grown && st.notch.on == self.m.id && scene.moment == Some(Activity::Messages) => Some(Face::Grown),
+            // Utility: one with much to say does not wait for somebody to point at it.
+            View::Moment if scene.moment == Some(Activity::Messages) && view::long(st, &gfx.shared) => Some(Face::Grown),
             View::Moment => Some(Face::Moment),
             View::Open => open.map(Face::Open),
             View::Ringing => Some(Face::Ringing),
@@ -395,6 +404,27 @@ impl Pane {
             win::raise(self.input);
         }
         Ok(())
+    }
+    /// Utility: where the colour of the window it lies on is looked at: along the edge of the screen, or beside it at the sides.
+    fn line(&self) -> Option<(i32, i32, i32)> {
+        let r = self.main.as_ref()?.s.rect;
+        let (x, y, k) = (|v: f32| self.at.0 + (v * self.k) as i32, self.at.1 + (r.cy() * self.k) as i32, self.k);
+        let long = (300.0 * k) as i32;
+        Some(match self.berth.side {
+            Side::Top => (self.m.x, self.at.1 + 4, self.m.w),
+            Side::Bottom => (self.m.x, self.at.1 + self.at.3 - 6, self.m.w),
+            Side::Left => (x(r.right() + 10.0), y, long),
+            Side::Right => (x(r.x - 10.0) - long, y, long),
+        })
+    }
+    /// Utility: the colour of that window, as the bar has it. What is opened from it is a panel of its own, and has the glass.
+    fn colour(&self, st: &State, motion: Motion) {
+        let time = if motion.reduced { Duration::ZERO } else { Duration::from_millis(380) };
+        let own = self.beside.colour.map(|c| crate::overlay::beside(c, &st.pal).alpha(st.cfg.bar.shelf_tint.max(0.35)));
+        for (_, s) in self.parts() {
+            let c = own.filter(|_| !matches!(s.what, What::Notch(Face::Open(_))));
+            let _ = s.glass.wash(c.unwrap_or(Color::BLACK.alpha(0.0)), 1.0, time);
+        }
     }
     /// Up over the edge, all of it.
     fn leave(&mut self, motion: Motion) -> Result<()> {
@@ -781,6 +811,52 @@ impl App {
         }
     }
 
+    /// Utility: like the bar, the island takes the colour of a window that fills the screen below it.
+    pub fn notch_beside(&mut self) {
+        let (st, link) = (&self.st, self.link.clone());
+        let like = st.cfg.bar.shelf != smooth_core::config::Shelf::Never && st.cfg.bar.shelf_colour == "app" && st.cfg.notch.look != Look::Black && !self.run.hands_off;
+        // What is on a locked screen is nobody's business.
+        if like && !self.awake() {
+            return;
+        }
+        let mut soon = false;
+        for p in &mut self.notch.panes {
+            let line = p.line().filter(|_| like);
+            // The one in front there, if it is large. Beside a small one it lies on the wallpaper as well.
+            let there = |(x, y, w): (i32, i32, i32)| {
+                let first = st.wins.iter().find(|q| q.monitor == p.m.id && !q.minimized && wins::reaches(q.hwnd, p.m.id, (x, y, x + w, y + 2)))?;
+                (wins::maximised(first.hwnd) || wins::fullscreen(first.hwnd) == Some(p.m.id)).then_some(first.hwnd)
+            };
+            let window = line.and_then(there).unwrap_or(0);
+            let had = p.beside.colour.is_some();
+            match p.beside.due(window, |same| crate::app::beside_again(same, util::idle_seconds())) {
+                Err(()) => soon = true,
+                // An open panel lies over that line.
+                Ok(true) if st.notch.open.is_none() => {
+                    p.beside.looked = Some(Instant::now());
+                    if let Some(line) = line {
+                        crate::jobs::edge_colour(&link, crate::jobs::Edging::Island, p.m.id, window, line);
+                    }
+                }
+                Ok(_) => {}
+            }
+            if had && window == 0 {
+                p.colour(st, self.motion);
+            }
+        }
+        if soon {
+            self.after(Tick::Look, 320);
+            self.after(Tick::Look, 900);
+        }
+    }
+    pub fn notch_coloured(&mut self, id: isize, c: Color) {
+        if let Some(p) = self.notch.panes.iter_mut().find(|p| p.m.id == id).filter(|p| p.beside.window != 0) {
+            if p.beside.take(c) {
+                p.colour(&self.st, self.motion);
+            }
+        }
+    }
+
     /// After every change of the state: what goes on now, and where that is to be seen.
     pub fn notch_refresh(&mut self) {
         if !self.notch_wanted() && self.notch.panes.is_empty() {
@@ -853,6 +929,8 @@ impl App {
                 }
                 let listens = cfg.hover && cfg.on && awake && !full && !scene.taken && !bar && !waits && a.notch.peeks.is_none_or(|p| p.1 != id);
                 let ok = a.notch.panes[i].refresh(&gfx, &a.st, motion, scene, listens);
+                // Utility: something new in it has the colour, too.
+                a.notch.panes[i].colour(&a.st, motion);
                 if ok.is_err() && a.gfx.recover() {
                     // Everything has to be painted again.
                     a.after(Tick::Restyle, 0);
