@@ -469,6 +469,7 @@ export const SETTING_PAGES: SettingPage[] = [
       {
         title: 'AI limits',
         settings: [
+          toggle('aiAntigravity', 'Antigravity (AG)', { hint: 'Reads your 5-hour and weekly quota from the Antigravity CLI (agy usage).', words: 'ai limits antigravity ag agy gemini quota' }),
           toggle('aiClaude', 'Claude', { hint: 'Reads what the Claude app and Claude Code write down on this PC, never your account.', words: 'ai limits' }),
           toggle('aiCodex', 'Codex', { hint: 'Reads what it writes down on this PC.', words: 'ai limits' }),
           toggle('aiT3', 'T3 Code', { hint: 'It knows the limits of all accounts you use in it.', words: 'ai limits' }),

@@ -1,6 +1,9 @@
 Changes to Smooth 0.6.0 for Windows All-in-One Utility
 ======================================================
 
+2026-12-31
+- Antigravity (AG) AI quota limits via the official `agy usage --json` CLI: ai.antigravity (core config.rs, usage.rs, shell jobs.rs, views/settings.rs).
+
 2026-12-30
 - The app and the widgets are one entry in the list of processes (views/taskman.rs).
 - Cards go over the desktop also while it is the window in use, Explorer is told of moved shortcuts, and the glass of a folder

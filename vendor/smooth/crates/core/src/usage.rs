@@ -152,6 +152,60 @@ fn moment(v: &Value) -> Option<i64> {
     Some(t)
 }
 
+/// Output of the official Antigravity CLI (`agy usage --json`).
+pub fn antigravity(json: &str, seen: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    if v.get("status").and_then(Value::as_str).is_some_and(|s| !s.eq_ignore_ascii_case("success")) {
+        return None;
+    }
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
+    let mut windows = vec![];
+    for group in groups {
+        let raw_name = group.get("name").and_then(Value::as_str).unwrap_or_default().trim();
+        let short = if raw_name.eq_ignore_ascii_case("gemini models") {
+            "Gemini"
+        } else if raw_name.to_ascii_lowercase().starts_with("claude") {
+            "Claude & GPT"
+        } else {
+            raw_name
+        };
+        let Some(buckets) = group.get("buckets").and_then(Value::as_array) else { continue };
+        let mut group_wins: Vec<(i64, Window)> = buckets
+            .iter()
+            .filter_map(|b| {
+                let remaining = num(b, &["remaining_fraction"])?.clamp(0.0, 1.0);
+                let used = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0) as f32;
+                let resets_at = b.get("reset_time").and_then(moment).unwrap_or(0);
+                let kind = b.get("window").and_then(Value::as_str).unwrap_or_default();
+                let (len, period) = match kind {
+                    "5h" => (5 * 3600, "5h"),
+                    "weekly" => (7 * DAY, "Week"),
+                    "monthly" => (30 * DAY, "Month"),
+                    other => (0, other),
+                };
+                let label = match (short.is_empty(), period.is_empty()) {
+                    (false, false) => format!("{short} ({period})"),
+                    (false, true) => short.to_owned(),
+                    (true, false) => period.to_owned(),
+                    (true, true) => String::new(),
+                };
+                Some((len, Window { label, used, resets_at, length: len }))
+            })
+            .collect();
+        // Shorter rolling window (5h) before weekly, matching Claude/Codex.
+        group_wins.sort_by_key(|(len, _)| if *len == 0 { i64::MAX } else { *len });
+        windows.extend(group_wins.into_iter().map(|(_, w)| w));
+    }
+    (!windows.is_empty()).then(|| Plan {
+        id: "antigravity".into(),
+        name: "Antigravity".into(),
+        maker: "Antigravity".into(),
+        windows,
+        seen,
+        spare: 0,
+    })
+}
+
 /// What Claude Code passes to a status line command on stdin.
 pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     let v: Value = serde_json::from_str(json).ok()?;
@@ -444,5 +498,34 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn reads_antigravity_cli() {
+        let sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"window":"weekly","remaining_fraction":0.81,"reset_time":"2027-01-03T16:32:55Z"},
+                {"window":"5h","remaining_fraction":0.53,"reset_time":"2026-12-30T20:20:07Z"}
+            ]},
+            {"name":"Claude and GPT models","buckets":[
+                {"window":"weekly","remaining_fraction":1},
+                {"window":"5h","remaining_fraction":0.75}
+            ]}
+        ]}}}"#;
+        let p = antigravity(sample, 100).unwrap();
+        assert_eq!((p.id.as_str(), p.name.as_str(), p.maker.as_str(), p.seen), ("antigravity", "Antigravity", "Antigravity", 100));
+        assert_eq!(p.windows.len(), 4);
+        assert_eq!(p.windows[0].label, "Gemini (5h)");
+        assert!((p.windows[0].used - 47.0).abs() < 0.01);
+        assert_eq!(p.windows[0].length, 5 * 3600);
+        assert!(p.windows[0].resets_at > 0);
+        assert_eq!(p.windows[1].label, "Gemini (Week)");
+        assert!((p.windows[1].used - 19.0).abs() < 0.01);
+        assert_eq!(p.windows[2].label, "Claude & GPT (5h)");
+        assert!((p.windows[2].used - 25.0).abs() < 0.01);
+        assert_eq!(p.windows[3].label, "Claude & GPT (Week)");
+        assert_eq!(p.windows[3].used, 0.0);
+        assert_eq!(p.main(Number::Fullest, 0).unwrap().label, "Gemini (5h)");
+        assert_eq!(antigravity(r#"{"status":"ERROR"}"#, 0), None);
+        assert_eq!(antigravity("nope", 0), None);
     }
 }

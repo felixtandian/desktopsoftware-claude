@@ -150,6 +150,7 @@ export interface WidgetOptions {
   screenshots: boolean;
   agents: 'off' | 'needed' | 'all';
   muted: string[];
+  aiAntigravity: boolean;
   aiClaude: boolean;
   aiCodex: boolean;
   aiT3: boolean;

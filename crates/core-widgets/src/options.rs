@@ -372,6 +372,7 @@ const FIELDS: &[Field] = &[
         "shadow_strength",
         Kind::Share(1.0, 0.0, 1.5),
     ),
+    field("aiAntigravity", "ai", "antigravity", Kind::Switch(true)),
     field("aiClaude", "ai", "claude", Kind::Switch(true)),
     field("aiCodex", "ai", "codex", Kind::Switch(true)),
     field("aiT3", "ai", "t3", Kind::Switch(true)),

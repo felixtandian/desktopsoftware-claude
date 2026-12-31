@@ -14,7 +14,7 @@ use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use smooth_platform::util::{data_dir, hwnd, thread, to_local};
 use smooth_platform::Post;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -513,6 +513,8 @@ pub struct Found {
     pub codex_since: Option<i64>,
     /// Accounts T3 Code knows; `None` when it is not on this PC.
     pub t3: Option<usize>,
+    /// The Antigravity CLI (`agy.exe`) is installed on this PC.
+    pub antigravity: bool,
     /// The Claude app writes its limits down here.
     pub claude: bool,
     /// Accounts in each source of one's own.
@@ -540,7 +542,12 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
+        let agy = agy_exe();
+        let antigravity = agy.is_some();
         let mut all = vec![];
+        if cfg.antigravity {
+            all.extend(agy.and_then(|exe| antigravity_usage(&exe)));
+        }
         if cfg.claude {
             all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
             all.extend(app.and_then(claude_app));
@@ -555,7 +562,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), claude, own: vec![] };
+        let mut found = Found { codex_since, t3: files.map(|_| t3.len()), antigravity, claude, own: vec![] };
         if cfg.t3 {
             all.extend(t3);
         }
@@ -568,12 +575,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Antigravity, Claude and Codex first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
-            "claude" => 0,
-            "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            "antigravity" => 0,
+            "claude" => 1,
+            "codex" => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         // A slow custom source may have kept this worker alive across an account switch.
         if home.as_ref().and_then(|p| age(&p.join("auth.json"))) == codex_since {
@@ -592,6 +600,48 @@ fn fetched(url: &str) -> String {
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
+}
+fn agy_exe() -> Option<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let roaming = std::env::var_os("APPDATA").map(PathBuf::from);
+    [local.map(|d| d.join(r"agy\bin\agy.exe")), roaming.map(|d| d.join(r"Antigravity\bin\agy.exe"))]
+        .into_iter()
+        .flatten()
+        .find(|p| p.is_file())
+}
+/// Runs the official `agy usage --json` CLI at most every two minutes.
+fn antigravity_usage(exe: &Path) -> Option<Plan> {
+    static KEPT: Mutex<Option<(Instant, Option<Plan>)>> = Mutex::new(None);
+    {
+        let kept = KEPT.lock().unwrap();
+        if let Some((at, plan)) = kept.as_ref() {
+            if at.elapsed().as_secs() < 120 {
+                return plan.clone();
+            }
+        }
+    }
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["usage", "--json"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let plan = cmd
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| usage::antigravity(&String::from_utf8_lossy(&out.stdout), os::util::now()));
+    let mut kept = KEPT.lock().unwrap();
+    // On a transient CLI error keep any previous reading instead of blanking the bar.
+    let result = match (&plan, kept.as_ref().and_then(|(_, old)| old.clone())) {
+        (Some(fresh), _) => Some(fresh.clone()),
+        (None, Some(old)) => Some(old),
+        (None, None) => None,
+    };
+    *kept = Some((Instant::now(), result.clone()));
+    result
 }
 type Dated = (std::time::SystemTime, PathBuf);
 /// In the folder of the Claude app: there is one for each edition of it.
