@@ -315,6 +315,8 @@ pub struct Bar {
     pub show_weather: bool,
     pub show_quick: bool,
     pub show_clock: bool,
+    /// Utility: show the monitor brightness slider in Quick Settings (DDC/CI on external monitors).
+    pub brightness: bool,
     /// Utility: islands that came later were put on the bar once: this many times so far. Whoever takes them off again keeps them off.
     pub offered: u32,
     /// Utility: several islands share one glass, as sections of it.
@@ -709,6 +711,7 @@ impl Default for Bar {
             show_weather: true,
             show_quick: true,
             show_clock: true,
+            brightness: true,
             offered: 4,
             combine: false,
             groups: vec![vec![Disk, Memory, Cpu]],

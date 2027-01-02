@@ -675,6 +675,11 @@ impl App {
         if let (Slide::Seek, Some(t)) = (s, &self.st.track) {
             let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
         }
+        if let Slide::Brightness(m) = s {
+            if let Some(x) = self.st.screens.iter().find(|x| x.monitor == *m) {
+                let _ = self.to.light.send(smooth_platform::power::Cmd::SetFinal(*m, x.level));
+            }
+        }
     }
 
     fn drag_pin(&mut self, n: usize, x: f32, y: f32) {

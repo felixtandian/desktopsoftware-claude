@@ -169,6 +169,10 @@ pub struct Screen {
 pub enum Cmd {
     Refresh,
     Set(isize, f32),
+    /// Sent when the user finishes dragging, bypassing the drag throttle.
+    SetFinal(isize, f32),
+    /// Stops probing and clears cached screens when the brightness slider is off.
+    Clear,
 }
 
 const QUERY: u32 = 0x23_0498;
@@ -407,31 +411,68 @@ fn level(m: isize, own: Option<isize>, set: Option<f32>) -> Option<f32> {
 }
 
 pub fn brightness(post: Post<Vec<Screen>>) -> Sender<Cmd> {
+    use std::time::{Duration, Instant};
+    const REFRESH_COOLDOWN: Duration = Duration::from_secs(5);
+    const DRAG_THROTTLE: Duration = Duration::from_millis(180);
+
     let (tx, rx) = channel::<Cmd>();
     crate::util::thread("brightness", move || {
         let mut screens: Vec<Screen> = vec![];
+        let mut last_refresh: Option<Instant> = None;
+        let mut last_set: Option<Instant> = None;
         let own = |all: &[crate::util::Monitor]| own_panel(all, built_in_names().as_deref());
         while let Ok(first) = rx.recv() {
             // A dragged slider sends many values; only the last one for each screen matters.
-            let (mut look, mut set) = (false, vec![]);
+            let (mut look, mut clear, mut set) = (false, false, vec![]);
             for c in std::iter::once(first).chain(rx.try_iter()) {
                 match c {
                     Cmd::Refresh => look = true,
+                    Cmd::Clear => {
+                        clear = true;
+                        look = false;
+                        set.clear();
+                    }
                     Cmd::Set(m, v) => {
-                        set.retain(|s: &(isize, f32)| s.0 != m);
-                        set.push((m, v.clamp(0.0, 1.0)));
+                        set.retain(|s: &(isize, f32, bool)| s.0 != m);
+                        set.push((m, v.clamp(0.0, 1.0), false));
+                    }
+                    Cmd::SetFinal(m, v) => {
+                        set.retain(|s: &(isize, f32, bool)| s.0 != m);
+                        set.push((m, v.clamp(0.0, 1.0), true));
                     }
                 }
             }
+            if clear {
+                screens.clear();
+                last_refresh = None;
+                last_set = None;
+                post(vec![]);
+                continue;
+            }
             let mine = if set.is_empty() { None } else { own(&crate::util::monitors()) };
-            for (m, v) in set {
+            for (m, v, is_final) in set {
+                let is_external = mine != Some(m);
+                if is_external
+                    && !is_final
+                    && last_set.is_some_and(|at| at.elapsed() < DRAG_THROTTLE)
+                {
+                    continue;
+                }
                 if level(m, mine, Some(v)).is_some() {
+                    if is_external {
+                        last_set = Some(Instant::now());
+                    }
                     if let Some(s) = screens.iter_mut().find(|s| s.monitor == m) {
                         s.level = v;
                     }
                 }
             }
             if look {
+                // Cooldown prevents monitor flicker -> WM_DISPLAYCHANGE -> DDC/CI probe loops.
+                if last_refresh.is_some_and(|at| at.elapsed() < REFRESH_COOLDOWN) {
+                    continue;
+                }
+                last_refresh = Some(Instant::now());
                 let all = crate::util::monitors();
                 let mine = own(&all);
                 screens = all.iter().filter_map(|m| level(m.id, mine, None).map(|level| Screen { monitor: m.id, level })).collect();

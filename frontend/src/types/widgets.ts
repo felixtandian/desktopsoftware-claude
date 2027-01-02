@@ -81,6 +81,7 @@ export interface WidgetOptions {
   showWeather: boolean;
   showQuick: boolean;
   showClock: boolean;
+  barBrightness: boolean;
   /** Tray icons come to the bar by themselves. */
   trayAuto: boolean;
   /** Quick settings show only how many programs run in the background. */

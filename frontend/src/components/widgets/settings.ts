@@ -128,6 +128,10 @@ export const SETTING_PAGES: SettingPage[] = [
           choose('appsOn', 'Open apps on each screen', [['everywhere', 'All'], ['main-and-own', 'All on main'], ['own', 'Only its own']], {
             words: 'monitor display windows', needs: { ok: ({ allScreens }) => allScreens, text: 'Only with the bar on more than one screen.' },
           }),
+          toggle('barBrightness', 'Brightness slider in Quick Settings', {
+            hint: 'Controls external monitor brightness over the cable (DDC/CI). Switch off on a desktop PC if your monitor flickers or resets.',
+            words: 'brightness monitor screen flicker reset ddcci quick settings slider pc desktop',
+          }),
         ],
       },
       {

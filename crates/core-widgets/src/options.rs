@@ -203,6 +203,7 @@ const FIELDS: &[Field] = &[
     field("showWeather", "bar", "show_weather", Kind::Switch(true)),
     field("showQuick", "bar", "show_quick", Kind::Switch(true)),
     field("showClock", "bar", "show_clock", Kind::Switch(true)),
+    field("barBrightness", "bar", "brightness", Kind::Switch(true)),
     // Ours: several islands in one.
     field("combine", "bar", "combine", Kind::Switch(false)),
     field("groups", "bar", "groups", Kind::Groups),

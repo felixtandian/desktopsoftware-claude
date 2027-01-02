@@ -1880,7 +1880,9 @@ impl App {
         }
         self.restyle();
         // Both take a while to answer, and the panel that shows them should open complete.
-        let _ = self.to.light.send(power::Cmd::Refresh);
+        if self.st.cfg.bar.brightness {
+            let _ = self.to.light.send(power::Cmd::Refresh);
+        }
         let _ = self.to.power.send(power::Pick::Refresh);
         Ok(())
     }
@@ -2320,7 +2322,9 @@ impl App {
     }
     fn refresh_power(&mut self) {
         let _ = self.to.power.send(power::Pick::Refresh);
-        let _ = self.to.light.send(power::Cmd::Refresh);
+        if self.st.cfg.bar.brightness {
+            let _ = self.to.light.send(power::Cmd::Refresh);
+        }
     }
     /// Give the time since the last look to the app that was in front, unless nobody was there.
     fn screen_time(&mut self) {
@@ -2518,7 +2522,9 @@ impl App {
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
-                let _ = self.to.light.send(power::Cmd::Refresh);
+                if self.st.cfg.bar.brightness {
+                    let _ = self.to.light.send(power::Cmd::Refresh);
+                }
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
                         self.forget_password();
@@ -3066,6 +3072,15 @@ impl App {
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();
             self.later(Tick::Calendars, 0);
+        }
+        if was.bar.brightness != now.bar.brightness {
+            if now.bar.brightness {
+                let _ = self.to.light.send(power::Cmd::Refresh);
+            } else {
+                self.st.screens.clear();
+                let _ = self.to.light.send(power::Cmd::Clear);
+                self.dirty |= topic::SOUND;
+            }
         }
         if was.bar.badges != now.bar.badges {
             if let Some(old) = self.to.badges.take() {

@@ -1,6 +1,9 @@
 Changes to Smooth 0.6.0 for Windows All-in-One Utility
 ======================================================
 
+2027-01-02
+- Brightness slider switch (`bar.brightness`) and DDC/CI drag throttle + refresh cooldown to stop desktop monitors from flickering/resetting (core config.rs, platform power.rs, shell app.rs, input.rs).
+
 2026-12-31
 - Antigravity (AG) AI quota limits via the official `agy usage --json` CLI: ai.antigravity (core config.rs, usage.rs, shell jobs.rs, views/settings.rs).
 
